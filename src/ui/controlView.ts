@@ -16,6 +16,7 @@ import {
 import type { ControlProfile, Loadout } from '../game/types';
 
 export interface ControlViewCallbacks {
+  onReturnHome: () => void;
   onLevelUp: () => void;
   onCalibrateTrain: () => void;
   onChangeTuning: (tuning: number) => void;
@@ -30,6 +31,7 @@ export class ControlView {
   private resetArmed = false;
 
   private lvBadgeEl!: HTMLElement;
+  private topRtBadgeEl!: HTMLElement;
   private rtBadgeEl!: HTMLElement;
   private expFillEl!: HTMLElement;
   private expTextEl!: HTMLElement;
@@ -66,8 +68,12 @@ export class ControlView {
     this.root.innerHTML = `
       <div class="split-layout">
         <section class="split-left card control-bench-pane">
-          <div class="section-head">
-            <h2>3D試射ベンチ（反動＆復帰）</h2>
+          <div class="scene-top-strip">
+            <div class="scene-top-left">
+              <button type="button" class="osd-btn" data-action="back-home">← ホーム</button>
+              <span class="scene-bar-title">研究（姿勢制御）</span>
+              <span class="rt-pill" data-role="top-rt">所持 0 RT</span>
+            </div>
             <button type="button" class="mini-action-btn" data-action="dry-fire">3連射テスト</button>
           </div>
           <div class="dryfire-3d-wrap">
@@ -149,6 +155,7 @@ export class ControlView {
       this.root.querySelector(`[data-role="${role}"]`) as T;
 
     this.lvBadgeEl = q<HTMLElement>('lv-badge');
+    this.topRtBadgeEl = q<HTMLElement>('top-rt');
     this.rtBadgeEl = q<HTMLElement>('ctrl-rt');
     this.expFillEl = q<HTMLElement>('exp-fill');
     this.expTextEl = q<HTMLElement>('exp-text');
@@ -166,6 +173,10 @@ export class ControlView {
       q<HTMLCanvasElement>('dryfire-3d'),
       q<HTMLCanvasElement>('dryfire-graph'),
     );
+
+    this.root
+      .querySelector<HTMLButtonElement>('[data-action="back-home"]')
+      ?.addEventListener('click', () => this.callbacks.onReturnHome());
 
     this.levelUpBtn.addEventListener('click', () => this.callbacks.onLevelUp());
 
@@ -221,6 +232,7 @@ export class ControlView {
     const agilityPct = Math.round(control.tuning * 0.6 + 40);
 
     this.lvBadgeEl.textContent = `Lv.${control.level}${isMax ? ' MAX' : ''}`;
+    this.topRtBadgeEl.textContent = `所持 ${researchTokens} RT`;
     this.rtBadgeEl.textContent = `所持 ${researchTokens} RT`;
     this.expFillEl.style.width = `${expPct.toFixed(1)}%`;
     this.expTextEl.textContent = isMax ? '最大熟練到達' : `学習データ ${control.exp} / ${nextExp}`;

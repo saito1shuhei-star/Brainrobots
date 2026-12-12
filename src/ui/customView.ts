@@ -23,6 +23,7 @@ import type {
 import { escapeHtml } from './canvasUtils';
 
 export interface CustomViewCallbacks {
+  onReturnHome: () => void;
   onChangeLoadout: (next: Loadout) => void;
   onUnlockPart: (category: PartCategory, partId: string) => void;
 }
@@ -33,6 +34,7 @@ export class CustomView {
   private category: PartCategory = 'frame';
   private preview3d!: CustomPreview3D;
 
+  private floatRtEl!: HTMLElement;
   private summaryEl!: HTMLElement;
   private statsGridEl!: HTMLElement;
   private catTabsEl!: HTMLElement;
@@ -66,6 +68,11 @@ export class CustomView {
         <section class="split-left card custom-preview-pane">
           <div class="preview-3d-wrap">
             <canvas class="preview-3d-canvas" data-role="preview-3d"></canvas>
+            <div class="scene-float-bar">
+              <button type="button" class="osd-btn" data-action="back-home">← ホーム</button>
+              <span class="scene-bar-title">カスタム</span>
+              <span class="rt-pill" data-role="custom-rt-pill">所持 0 RT</span>
+            </div>
             <div class="preview-3d-hint">指ドラッグで360°回転</div>
           </div>
           <div class="preview-summary" data-role="preview-summary"></div>
@@ -92,10 +99,15 @@ export class CustomView {
       this.root.querySelector(`[data-role="${role}"]`) as T;
 
     this.preview3d = new CustomPreview3D(q<HTMLCanvasElement>('preview-3d'));
+    this.floatRtEl = q<HTMLElement>('custom-rt-pill');
     this.summaryEl = q<HTMLElement>('preview-summary');
     this.statsGridEl = q<HTMLElement>('stats-grid');
     this.catTabsEl = q<HTMLElement>('cat-tabs');
     this.partsListEl = q<HTMLElement>('parts-list');
+
+    this.root
+      .querySelector<HTMLButtonElement>('[data-action="back-home"]')
+      ?.addEventListener('click', () => this.callbacks.onReturnHome());
 
     this.catTabsEl.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -139,6 +151,8 @@ export class CustomView {
       PROPULSION_LIST.length +
       WEAPON_LIST.length +
       THERMAL_LIST.length;
+
+    this.floatRtEl.textContent = `所持 ${researchTokens} RT`;
 
     this.summaryEl.innerHTML = `
       <div class="preview-title-row">

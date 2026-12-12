@@ -6,13 +6,76 @@ import {
   updateDroneRigVisuals,
   type DroneMeshRig,
 } from './droneMesh3d';
-import { getEffectiveSpreadRad, type DryFireSim } from './physics';
+import { getEffectiveSpreadRad, wrapAngle, type DryFireSim } from './physics';
 import { clamp } from './stats';
 import type { BattleState, DroneEntity, Loadout, MissionDef } from './types';
 
 export const WORLD_SCALE = 0.1;
 
-export type CameraMode = 'overview' | 'follow';
+export type CameraMode = 'fpv' | 'follow' | 'overview';
+
+export interface FpvCameraInput {
+  playerX: number;
+  playerY: number;
+  angle: number;
+  pitch: number;
+  roll: number;
+  recoilAnim: number;
+  hitFlash: number;
+  stability: number;
+  controlSkillFactor: number;
+  targetX?: number | null;
+  targetY?: number | null;
+  elapsed: number;
+  lookYawOffset?: number;
+  lookPitchOffset?: number;
+}
+
+export interface FpvSmoothState {
+  yaw: number;
+  pitch: number;
+  roll: number;
+  initialized: boolean;
+}
+
+export interface FpvCameraPose {
+  position: { x: number; y: number; z: number };
+  yaw: number;
+  pitch: number;
+  roll: number;
+  gimbalFactor: number;
+  euler: { x: number; y: number; z: number; order: 'YXZ' };
+}
+
+export interface ProjectedScreenPoint {
+  sx: number;
+  sy: number;
+  inFront: boolean;
+  onScreen: boolean;
+  ndcX: number;
+  ndcY: number;
+  ndcZ: number;
+}
+
+interface ProjectedEnemyMarker {
+  id: string;
+  arenaX: number;
+  arenaY: number;
+  sx: number;
+  sy: number;
+  inFront: boolean;
+  onScreen: boolean;
+}
+
+export function computeCameraFovForMode(mode: CameraMode, aspect: number): number {
+  if (mode === 'fpv') {
+    return clamp(64 + (1.6 - clamp(aspect, 0.7, 2.2)) * 6, 60, 74);
+  }
+  if (mode === 'follow') {
+    return 46;
+  }
+  return 44;
+}
 
 export function computeOverviewCameraDistance(
   aspect: number,
@@ -58,6 +121,135 @@ export function worldToArena(wx: number, wz: number): { x: number; y: number } {
   };
 }
 
+export function computeFpvCameraPose(
+  input: FpvCameraInput,
+  smooth: FpvSmoothState,
+): FpvCameraPose {
+  const skill = clamp(input.controlSkillFactor, 0, 1);
+  // AI熟練度が高いほどジンバル安定化が強く働き、ブレや反動振動を抑える
+  const gimbalFactor = 1 - skill * 0.72;
+  const stabilityPenalty = clamp(1 - input.stability / 100, 0, 1);
+
+  let targetBiasYaw = 0;
+  if (
+    typeof input.targetX === 'number' &&
+    typeof input.targetY === 'number' &&
+    Number.isFinite(input.targetX) &&
+    Number.isFinite(input.targetY)
+  ) {
+    const dx = input.targetX - input.playerX;
+    const dy = input.targetY - input.playerY;
+    if (dx * dx + dy * dy > 1) {
+      const aimAngle = Math.atan2(dy, dx);
+      targetBiasYaw = clamp(wrapAngle(aimAngle - input.angle) * 0.22, -0.16, 0.16);
+    }
+  }
+
+  const lookYaw = clamp(input.lookYawOffset ?? 0, -0.45, 0.45);
+  const desiredYaw = wrapAngle(input.angle + targetBiasYaw + lookYaw);
+
+  const recoilKick = input.recoilAnim * 0.055 * gimbalFactor;
+  const hitPitch =
+    input.hitFlash > 0
+      ? Math.sin(input.elapsed * 58) * input.hitFlash * 0.14 * gimbalFactor
+      : 0;
+  const hitRoll =
+    input.hitFlash > 0
+      ? Math.cos(input.elapsed * 47) * input.hitFlash * 0.16 * gimbalFactor
+      : 0;
+  const microPitch =
+    Math.sin(input.elapsed * 29) * stabilityPenalty * 0.022 * gimbalFactor;
+  const microRoll =
+    Math.cos(input.elapsed * 23) * stabilityPenalty * 0.024 * gimbalFactor;
+
+  const lookPitch = clamp(input.lookPitchOffset ?? 0, -0.18, 0.18);
+  const desiredPitch = clamp(
+    -0.045 +
+      input.pitch * 0.65 * gimbalFactor +
+      recoilKick +
+      hitPitch +
+      microPitch +
+      lookPitch,
+    -0.24,
+    0.24,
+  );
+  const desiredRoll = clamp(
+    input.roll * 0.68 * gimbalFactor + hitRoll + microRoll,
+    -0.22,
+    0.22,
+  );
+
+  if (!smooth.initialized) {
+    smooth.yaw = desiredYaw;
+    smooth.pitch = desiredPitch;
+    smooth.roll = desiredRoll;
+    smooth.initialized = true;
+  } else {
+    smooth.yaw = wrapAngle(smooth.yaw + wrapAngle(desiredYaw - smooth.yaw) * 0.24);
+    smooth.pitch += (desiredPitch - smooth.pitch) * 0.34;
+    smooth.roll += (desiredRoll - smooth.roll) * 0.34;
+  }
+
+  const wp = arenaToWorld(input.playerX, input.playerY);
+  const hoverBob = Math.sin(input.elapsed * 4.5 + wp.x * 0.2) * 0.09;
+  const localX = 0.45 - input.recoilAnim * 0.07 * gimbalFactor;
+
+  return {
+    position: {
+      x: wp.x + Math.cos(input.angle) * localX,
+      y: 2.37 + hoverBob,
+      z: wp.z + Math.sin(input.angle) * localX,
+    },
+    yaw: smooth.yaw,
+    pitch: smooth.pitch,
+    roll: smooth.roll,
+    gimbalFactor,
+    euler: {
+      x: smooth.pitch,
+      y: -smooth.yaw - Math.PI / 2,
+      z: -smooth.roll,
+      order: 'YXZ',
+    },
+  };
+}
+
+const _camForwardTmp = new THREE.Vector3();
+const _toPointTmp = new THREE.Vector3();
+const _projTmp = new THREE.Vector3();
+
+export function projectWorldToScreen(
+  worldPos: THREE.Vector3,
+  camera: THREE.PerspectiveCamera,
+  width: number,
+  height: number,
+): ProjectedScreenPoint {
+  camera.getWorldDirection(_camForwardTmp);
+  _toPointTmp.subVectors(worldPos, camera.position);
+  const inFront = _toPointTmp.dot(_camForwardTmp) > 0.05;
+
+  _projTmp.copy(worldPos).project(camera);
+  const sx = (_projTmp.x * 0.5 + 0.5) * width;
+  const sy = (-_projTmp.y * 0.5 + 0.5) * height;
+  const onScreen =
+    inFront &&
+    _projTmp.z >= -1 &&
+    _projTmp.z <= 1 &&
+    sx >= 0 &&
+    sx <= width &&
+    sy >= 0 &&
+    sy <= height;
+
+  return {
+    sx,
+    sy,
+    inFront,
+    onScreen,
+    ndcX: _projTmp.x,
+    ndcY: _projTmp.y,
+    ndcZ: _projTmp.z,
+  };
+}
+
 function createSafeWebGLRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null {
   try {
     const renderer = new THREE.WebGLRenderer({
@@ -90,9 +282,10 @@ function syncWebGLSize(
   }
   const targetW = Math.floor(width * dpr);
   const targetH = Math.floor(height * dpr);
-  if (canvas.width !== targetW || canvas.height !== targetH) {
+  const nextAspect = width / height;
+  if (canvas.width !== targetW || canvas.height !== targetH || Math.abs(camera.aspect - nextAspect) > 1e-4) {
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
+    camera.aspect = nextAspect;
     camera.updateProjectionMatrix();
   }
   return { width, height };
@@ -131,15 +324,17 @@ function addStandardLights(scene: THREE.Scene): void {
 }
 
 // ============================================================
-// 1. 戦闘アリーナ用 3D レンダラー + 投影 2D HUD
+// 1. 戦闘アリーナ用 3D レンダラー + ドローンFPV / 2D HUD OSD
 // ============================================================
 export class BattleRenderer3D {
   private webglCanvas: HTMLCanvasElement;
   private hudCanvas: HTMLCanvasElement;
   private onTapEnemy: (arenaX: number, arenaY: number) => void;
+  private onSelectEnemyId?: (enemyId: string) => void;
 
   private renderer: THREE.WebGLRenderer | null;
   private scene: THREE.Scene;
+  private fog: THREE.FogExp2;
   private camera: THREE.PerspectiveCamera;
 
   private coversGroup = new THREE.Group();
@@ -153,11 +348,17 @@ export class BattleRenderer3D {
   private particlePool: THREE.Mesh[] = [];
   private particleGeo: THREE.BoxGeometry;
 
-  private cameraMode: CameraMode = 'overview';
+  private cameraMode: CameraMode = 'fpv';
   private camAzimuth = 0.0;
   private camPolar = 0.78;
   private camZoom = 1.0;
   private focusTarget = new THREE.Vector3(0, 0.8, 1.0);
+
+  private fpvSmooth: FpvSmoothState = { yaw: 0, pitch: 0, roll: 0, initialized: false };
+  private fpvLookYaw = 0;
+  private fpvLookPitch = 0;
+  private lastFpvPose: FpvCameraPose | null = null;
+  private projectedEnemies: ProjectedEnemyMarker[] = [];
 
   private activePointers = new Map<number, { x: number; y: number }>();
   private dragStartPos: { x: number; y: number } | null = null;
@@ -166,29 +367,31 @@ export class BattleRenderer3D {
 
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.4);
-  private projVec = new THREE.Vector3();
+  private projWorldVec = new THREE.Vector3();
 
   constructor(
     webglCanvas: HTMLCanvasElement,
     hudCanvas: HTMLCanvasElement,
     onTapEnemy: (arenaX: number, arenaY: number) => void,
+    onSelectEnemyId?: (enemyId: string) => void,
   ) {
     this.webglCanvas = webglCanvas;
     this.hudCanvas = hudCanvas;
     this.onTapEnemy = onTapEnemy;
+    this.onSelectEnemyId = onSelectEnemyId;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x070b10);
-    this.scene.fog = new THREE.FogExp2(0x070b10, 0.0042);
+    this.fog = new THREE.FogExp2(0x070b10, 0.0062);
+    this.scene.fog = this.fog;
 
-    this.camera = new THREE.PerspectiveCamera(44, 1, 0.5, 240);
+    this.camera = new THREE.PerspectiveCamera(64, 1.77, 0.22, 240);
     this.renderer = createSafeWebGLRenderer(webglCanvas);
 
     addStandardLights(this.scene);
     this.buildArenaEnvironment();
     this.scene.add(this.coversGroup);
 
-    // ターゲットロックリング
     const lockGeo = new THREE.RingGeometry(2.15, 2.58, 24);
     lockGeo.rotateX(-Math.PI / 2);
     const lockMat = new THREE.MeshBasicMaterial({
@@ -203,7 +406,6 @@ export class BattleRenderer3D {
     this.targetLockRing.visible = false;
     this.scene.add(this.targetLockRing);
 
-    // 共有プールジオメトリ
     this.bulletGeo = new THREE.BoxGeometry(0.95, 0.18, 0.18);
     this.particleGeo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
 
@@ -229,7 +431,6 @@ export class BattleRenderer3D {
     grid.scale.set(w / Math.max(w, h), 1, h / Math.max(w, h));
     this.scene.add(grid);
 
-    // 外周バリア壁
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0x162231,
       roughness: 0.7,
@@ -251,7 +452,6 @@ export class BattleRenderer3D {
       this.scene.add(wall, trim);
     }
 
-    // 4隅ビーコン柱
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
@@ -320,9 +520,14 @@ export class BattleRenderer3D {
         const rig = buildDroneModel3D(drone.loadout, drone.team, {
           includeAimCone: drone.team === 'player',
         });
+        rig.root.userData.droneId = drone.id;
         this.scene.add(rig.root);
         entry = { rig, loadoutKey: key };
         this.droneRigs.set(drone.id, entry);
+      }
+
+      if (entry.rig.aimCone) {
+        entry.rig.aimCone.visible = this.cameraMode !== 'fpv';
       }
 
       const wPos = arenaToWorld(drone.x, drone.y);
@@ -355,7 +560,6 @@ export class BattleRenderer3D {
       }
     }
 
-    // 退出した機体の掃除
     for (const [id, entry] of this.droneRigs.entries()) {
       if (!activeIds.has(id)) {
         this.scene.remove(entry.rig.root);
@@ -433,7 +637,7 @@ export class BattleRenderer3D {
       const lifeRatio = clamp(p.life / Math.max(0.01, p.maxLife), 0, 1);
       mesh.visible = true;
       mesh.position.set(wp.x, 1.45 + (1 - lifeRatio) * 1.1, wp.z);
-      const sz = (p.size * 0.28 + (p.kind === 'smoke' ? (1 - lifeRatio) * 1.1 : 0));
+      const sz = p.size * 0.28 + (p.kind === 'smoke' ? (1 - lifeRatio) * 1.1 : 0);
       mesh.scale.setScalar(Math.max(0.15, sz));
       const mat = mesh.material as THREE.MeshBasicMaterial;
       mat.color.set(p.color);
@@ -445,7 +649,60 @@ export class BattleRenderer3D {
   }
 
   private updateCamera(state: BattleState): void {
+    const desiredFov = computeCameraFovForMode(this.cameraMode, this.camera.aspect);
+    const desiredNear =
+      this.cameraMode === 'fpv' ? 0.22 : this.cameraMode === 'follow' ? 0.4 : 0.5;
+    if (
+      Math.abs(this.camera.fov - desiredFov) > 0.05 ||
+      Math.abs(this.camera.near - desiredNear) > 0.01
+    ) {
+      this.camera.fov = desiredFov;
+      this.camera.near = desiredNear;
+      this.camera.updateProjectionMatrix();
+    }
+    this.fog.density = this.cameraMode === 'fpv' ? 0.0062 : 0.0042;
+
     const player = state.drones.find((d) => d.team === 'player');
+    const lockedEnemy =
+      player?.targetId != null
+        ? state.drones.find((d) => d.id === player.targetId && d.alive) ?? null
+        : null;
+
+    if (this.cameraMode === 'fpv' && player && player.alive) {
+      if (this.activePointers.size === 0) {
+        this.fpvLookYaw *= 0.92;
+        this.fpvLookPitch *= 0.92;
+      }
+      const pose = computeFpvCameraPose(
+        {
+          playerX: player.x,
+          playerY: player.y,
+          angle: player.angle,
+          pitch: player.pitch,
+          roll: player.roll,
+          recoilAnim: player.recoilAnim,
+          hitFlash: player.hitFlash,
+          stability: player.stability,
+          controlSkillFactor: player.stats.controlSkillFactor,
+          targetX: lockedEnemy?.x ?? null,
+          targetY: lockedEnemy?.y ?? null,
+          elapsed: state.elapsed,
+          lookYawOffset: this.fpvLookYaw,
+          lookPitchOffset: this.fpvLookPitch,
+        },
+        this.fpvSmooth,
+      );
+      this.lastFpvPose = pose;
+      this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+      this.camera.rotation.order = pose.euler.order;
+      this.camera.rotation.set(pose.euler.x, pose.euler.y, pose.euler.z);
+      this.camera.updateMatrixWorld();
+      return;
+    }
+
+    this.lastFpvPose = null;
+    this.camera.rotation.order = 'XYZ';
+
     let desiredTargetX = 0;
     let desiredTargetZ = 1.0;
     let baseDist = computeOverviewCameraDistance(
@@ -459,9 +716,9 @@ export class BattleRenderer3D {
       desiredTargetX = wp.x * 0.85;
       desiredTargetZ = wp.z * 0.85 - 2.0;
       baseDist = clamp(
-        33 / Math.min(1, Math.max(0.72, this.camera.aspect * 0.82)),
-        31,
-        44,
+        28 / Math.min(1, Math.max(0.72, this.camera.aspect * 0.82)),
+        26,
+        38,
       );
     }
 
@@ -477,6 +734,7 @@ export class BattleRenderer3D {
 
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(this.focusTarget);
+    this.camera.updateMatrixWorld();
   }
 
   private renderHudOverlay(
@@ -484,6 +742,7 @@ export class BattleRenderer3D {
     width: number,
     height: number,
   ): void {
+    this.projectedEnemies = [];
     const ctx = sync2dOverlayCanvas(this.hudCanvas, width, height);
     if (!ctx) return;
 
@@ -497,23 +756,47 @@ export class BattleRenderer3D {
       return;
     }
 
+    const player = state.drones.find((d) => d.team === 'player');
+    const isFpvActive =
+      this.cameraMode === 'fpv' && Boolean(player && player.alive && this.lastFpvPose);
+
+    if (isFpvActive && player && this.lastFpvPose) {
+      this.renderFpvCockpitOsd(ctx, state, player, this.lastFpvPose, width, height);
+      return;
+    }
+
+    // 追従／俯瞰モード HUD
     for (const drone of state.drones) {
       if (!drone.alive) continue;
       const wp = arenaToWorld(drone.x, drone.y);
-      this.projVec.set(wp.x, 3.4, wp.z);
-      this.projVec.project(this.camera);
-      if (this.projVec.z > 1) continue;
+      this.projWorldVec.set(wp.x, 3.4, wp.z);
+      const proj = projectWorldToScreen(this.projWorldVec, this.camera, width, height);
 
-      const sx = (this.projVec.x * 0.5 + 0.5) * width;
-      const sy = (-this.projVec.y * 0.5 + 0.5) * height;
+      if (drone.team === 'enemy') {
+        this.projectedEnemies.push({
+          id: drone.id,
+          arenaX: drone.x,
+          arenaY: drone.y,
+          sx: proj.sx,
+          sy: proj.sy,
+          inFront: proj.inFront,
+          onScreen: proj.onScreen,
+        });
+      }
+
+      if (!proj.inFront || proj.ndcZ > 1) continue;
+
+      const sx = proj.sx;
+      const sy = proj.sy;
       const barW = 36;
       const bx = sx - barW * 0.5;
       const by = sy - 8;
+      const isLocked = player?.targetId === drone.id;
 
-      ctx.fillStyle = drone.team === 'player' ? '#67e8f9' : '#fca5a5';
+      ctx.fillStyle = drone.team === 'player' ? '#67e8f9' : isLocked ? '#fde68a' : '#fca5a5';
       ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(drone.callsign, sx, by - 4);
+      ctx.fillText(isLocked ? `LOCK ${drone.callsign}` : drone.callsign, sx, by - 4);
 
       const hpRatio = clamp(drone.hp / drone.maxHp, 0, 1);
       ctx.fillStyle = 'rgba(10, 16, 23, 0.85)';
@@ -533,21 +816,294 @@ export class BattleRenderer3D {
       ctx.fillRect(bx, by + 5, barW * stabRatio, 2.5);
     }
 
+    this.renderCallouts2d(ctx, state, width, height);
+  }
+
+  private renderFpvCockpitOsd(
+    ctx: CanvasRenderingContext2D,
+    state: BattleState,
+    player: DroneEntity,
+    pose: FpvCameraPose,
+    width: number,
+    height: number,
+  ): void {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const minDim = Math.min(width, height);
+
+    // 1. 穏やかなビネット質感
+    const grad = ctx.createRadialGradient(cx, cy, minDim * 0.34, cx, cy, Math.hypot(cx, cy));
+    grad.addColorStop(0, 'rgba(4, 7, 10, 0)');
+    grad.addColorStop(1, 'rgba(2, 6, 12, 0.34)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    // 2. 四隅カメラフレーム枠
+    const padX = Math.max(12, width * 0.03);
+    const padY = Math.max(12, height * 0.05);
+    const brk = Math.max(14, Math.min(24, minDim * 0.055));
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.34)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    // 左上
+    ctx.moveTo(padX, padY + brk);
+    ctx.lineTo(padX, padY);
+    ctx.lineTo(padX + brk, padY);
+    // 右上
+    ctx.moveTo(width - padX - brk, padY);
+    ctx.lineTo(width - padX, padY);
+    ctx.lineTo(width - padX, padY + brk);
+    // 左下
+    ctx.moveTo(padX, height - padY - brk);
+    ctx.lineTo(padX, height - padY);
+    ctx.lineTo(padX + brk, height - padY);
+    // 右下
+    ctx.moveTo(width - padX - brk, height - padY);
+    ctx.lineTo(width - padX, height - padY);
+    ctx.lineTo(width - padX, height - padY - brk);
+    ctx.stroke();
+
+    // 3. 上部中央 CAM-01 テレメトリ
+    const speedM = (Math.hypot(player.vx, player.vy) * WORLD_SCALE).toFixed(1);
+    const hdgDeg = ((Math.round(THREE.MathUtils.radToDeg(pose.yaw)) % 360) + 360) % 360;
+    const gimbalPct = Math.round((1 - pose.gimbalFactor) * 100);
+    ctx.save();
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('CAM-01 // FPV LIVE', cx + 4, padY + 10);
+    ctx.fillStyle = player.overheated ? '#ef4444' : '#34d399';
+    ctx.beginPath();
+    ctx.arc(cx - 58, padY + 6.5, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.86)';
+    ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(
+      `HDG ${String(hdgDeg).padStart(3, '0')}°  SPD ${speedM}m/s  STAB ${Math.round(player.stability)}%  GMB ${gimbalPct}%`,
+      cx,
+      padY + 23,
+    );
+    ctx.restore();
+
+    // 4. 人工水平線＆ピッチラダー
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-pose.roll);
+    const pitchPx = pose.pitch * height * 0.54;
+    const gap = Math.max(24, minDim * 0.068);
+    const span = Math.max(58, minDim * 0.165);
+
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.32)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    // 主水平線
+    ctx.moveTo(-span, pitchPx);
+    ctx.lineTo(-gap, pitchPx);
+    ctx.moveTo(-gap, pitchPx);
+    ctx.lineTo(-gap, pitchPx + 4);
+    ctx.moveTo(gap, pitchPx);
+    ctx.lineTo(span, pitchPx);
+    ctx.moveTo(gap, pitchPx);
+    ctx.lineTo(gap, pitchPx + 4);
+    // ±10度ピッチ目盛り
+    const step10 = height * 0.095;
+    for (const sign of [-1, 1]) {
+      const ly = pitchPx + sign * step10;
+      const tickSpan = span * 0.62;
+      const tickGap = gap * 1.15;
+      ctx.moveTo(-tickSpan, ly);
+      ctx.lineTo(-tickGap, ly);
+      ctx.moveTo(tickGap, ly);
+      ctx.lineTo(tickSpan, ly);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // 5. 中央レティクル & 散布インジケータリング
+    const spreadRad = getEffectiveSpreadRad(player);
+    const bloomRadius = clamp(12 + spreadRad * 110 + player.recoilAnim * 10, 12, 54);
+    const reticleColor =
+      player.stability >= 70
+        ? 'rgba(34, 211, 238, 0.85)'
+        : player.stability >= 45
+          ? 'rgba(245, 158, 11, 0.9)'
+          : 'rgba(239, 68, 68, 0.92)';
+
+    ctx.save();
+    ctx.strokeStyle = reticleColor;
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, bloomRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = player.muzzleFlash > 0 ? '#fde68a' : 'rgba(226, 232, 240, 0.88)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, cy);
+    ctx.lineTo(cx - 4, cy);
+    ctx.moveTo(cx + 4, cy);
+    ctx.lineTo(cx + 10, cy);
+    ctx.moveTo(cx, cy - 10);
+    ctx.lineTo(cx, cy - 4);
+    ctx.moveTo(cx, cy + 4);
+    ctx.lineTo(cx, cy + 10);
+    ctx.stroke();
+
+    ctx.fillStyle = player.muzzleFlash > 0 ? '#fde68a' : '#22d3ee';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (player.overheated || player.lowPower) {
+      ctx.fillStyle = '#ef4444';
+      ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(player.overheated ? 'WARN // OVERHEAT' : 'WARN // LOW POWER', cx, cy + bloomRadius + 16);
+    }
+    ctx.restore();
+
+    // 6. 敵機ロックオン枠＆画面外方向マーカー
+    const edgeMarginX = 44;
+    const edgeMarginY = 48;
+    for (const enemy of state.drones) {
+      if (!enemy.alive || enemy.team !== 'enemy') continue;
+      const wp = arenaToWorld(enemy.x, enemy.y);
+      this.projWorldVec.set(wp.x, 1.65, wp.z);
+      const proj = projectWorldToScreen(this.projWorldVec, this.camera, width, height);
+
+      this.projectedEnemies.push({
+        id: enemy.id,
+        arenaX: enemy.x,
+        arenaY: enemy.y,
+        sx: proj.sx,
+        sy: proj.sy,
+        inFront: proj.inFront,
+        onScreen: proj.onScreen,
+      });
+
+      const isLocked = player.targetId === enemy.id;
+      const distUnits = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+      const distM = Math.max(1, Math.round(distUnits * WORLD_SCALE));
+
+      if (proj.onScreen) {
+        const boxHalf = clamp(420 / Math.max(12, distUnits * WORLD_SCALE + 6), 14, 34);
+        const cornerLen = Math.max(5, boxHalf * 0.45);
+        const ex = proj.sx;
+        const ey = proj.sy;
+
+        ctx.save();
+        ctx.strokeStyle = isLocked ? '#22d3ee' : 'rgba(251, 113, 133, 0.82)';
+        ctx.lineWidth = isLocked ? 1.8 : 1.2;
+        ctx.beginPath();
+        // 4隅ブラケット
+        ctx.moveTo(ex - boxHalf, ey - boxHalf + cornerLen);
+        ctx.lineTo(ex - boxHalf, ey - boxHalf);
+        ctx.lineTo(ex - boxHalf + cornerLen, ey - boxHalf);
+
+        ctx.moveTo(ex + boxHalf - cornerLen, ey - boxHalf);
+        ctx.lineTo(ex + boxHalf, ey - boxHalf);
+        ctx.lineTo(ex + boxHalf, ey - boxHalf + cornerLen);
+
+        ctx.moveTo(ex - boxHalf, ey + boxHalf - cornerLen);
+        ctx.lineTo(ex - boxHalf, ey + boxHalf);
+        ctx.lineTo(ex - boxHalf + cornerLen, ey + boxHalf);
+
+        ctx.moveTo(ex + boxHalf - cornerLen, ey + boxHalf);
+        ctx.lineTo(ex + boxHalf, ey + boxHalf);
+        ctx.lineTo(ex + boxHalf, ey + boxHalf - cornerLen);
+        ctx.stroke();
+
+        ctx.fillStyle = isLocked ? '#67e8f9' : '#fda4af';
+        ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `${isLocked ? 'LOCK ' : ''}${enemy.callsign} ${distM}m`,
+          ex,
+          ey - boxHalf - 5,
+        );
+
+        const barW = Math.max(30, boxHalf * 2);
+        const bx = ex - barW * 0.5;
+        const by = ey + boxHalf + 4;
+        const hpRatio = clamp(enemy.hp / enemy.maxHp, 0, 1);
+        ctx.fillStyle = 'rgba(8, 13, 18, 0.85)';
+        ctx.fillRect(bx, by, barW, 4);
+        ctx.fillStyle = '#fb7185';
+        ctx.fillRect(bx, by, barW * hpRatio, 4);
+
+        const stabRatio = clamp(enemy.stability / 100, 0, 1);
+        ctx.fillStyle = 'rgba(8, 13, 18, 0.85)';
+        ctx.fillRect(bx, by + 5, barW, 2);
+        ctx.fillStyle = enemy.stability >= 70 ? '#22d3ee' : '#f59e0b';
+        ctx.fillRect(bx, by + 5, barW * stabRatio, 2);
+        ctx.restore();
+      } else {
+        // 画面外方向インジケータ（背後時は反転して縁へ配置）
+        let dirX = proj.sx - cx;
+        let dirY = proj.sy - cy;
+        if (!proj.inFront) {
+          dirX = -dirX;
+          dirY = -dirY;
+        }
+        const len = Math.hypot(dirX, dirY) || 1;
+        const ux = dirX / len;
+        const uy = dirY / len;
+        const maxX = Math.max(10, cx - edgeMarginX);
+        const maxY = Math.max(10, cy - edgeMarginY);
+        const scale = Math.min(
+          Math.abs(ux) > 1e-4 ? maxX / Math.abs(ux) : Infinity,
+          Math.abs(uy) > 1e-4 ? maxY / Math.abs(uy) : Infinity,
+        );
+        const mx = cx + ux * scale;
+        const my = cy + uy * scale;
+        const ang = Math.atan2(uy, ux);
+
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.rotate(ang);
+        ctx.fillStyle = isLocked ? '#22d3ee' : 'rgba(251, 113, 133, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(8, 0);
+        ctx.lineTo(-5, -5);
+        ctx.lineTo(-2, 0);
+        ctx.lineTo(-5, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.fillStyle = isLocked ? '#67e8f9' : '#fda4af';
+        ctx.font = 'bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${enemy.callsign} ${distM}m`, mx, my + (uy > 0 ? -10 : 16));
+        ctx.restore();
+      }
+    }
+
+    this.renderCallouts2d(ctx, state, width, height);
+  }
+
+  private renderCallouts2d(
+    ctx: CanvasRenderingContext2D,
+    state: BattleState,
+    width: number,
+    height: number,
+  ): void {
     for (const c of state.callouts) {
       const wp = arenaToWorld(c.x, c.y);
       const lift = (1 - c.life / c.maxLife) * 2.4;
-      this.projVec.set(wp.x, 4.1 + lift, wp.z);
-      this.projVec.project(this.camera);
-      if (this.projVec.z > 1) continue;
+      this.projWorldVec.set(wp.x, 3.6 + lift, wp.z);
+      const proj = projectWorldToScreen(this.projWorldVec, this.camera, width, height);
+      if (!proj.inFront || proj.ndcZ > 1) continue;
 
-      const sx = (this.projVec.x * 0.5 + 0.5) * width;
-      const sy = (-this.projVec.y * 0.5 + 0.5) * height;
       ctx.save();
       ctx.globalAlpha = Math.min(1, (c.life / c.maxLife) * 1.3);
       ctx.fillStyle = c.color;
       ctx.font = 'bold 11px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(c.text, sx, sy);
+      ctx.fillText(c.text, proj.sx, proj.sy);
       ctx.restore();
     }
   }
@@ -585,8 +1141,13 @@ export class BattleRenderer3D {
           this.dragMoved = true;
         }
         if (this.dragMoved) {
-          this.camAzimuth = clamp(this.camAzimuth - dx * 0.007, -0.85, 0.85);
-          this.camPolar = clamp(this.camPolar + dy * 0.006, 0.46, 1.15);
+          if (this.cameraMode === 'fpv') {
+            this.fpvLookYaw = clamp(this.fpvLookYaw - dx * 0.004, -0.45, 0.45);
+            this.fpvLookPitch = clamp(this.fpvLookPitch - dy * 0.003, -0.18, 0.18);
+          } else {
+            this.camAzimuth = clamp(this.camAzimuth - dx * 0.007, -0.85, 0.85);
+            this.camPolar = clamp(this.camPolar + dy * 0.006, 0.46, 1.15);
+          }
         }
       } else if (this.activePointers.size === 2) {
         const dist = this.computePinchDistance();
@@ -630,12 +1191,25 @@ export class BattleRenderer3D {
     return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
   }
 
+  private findAncestorDroneId(obj: THREE.Object3D | null): string | null {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (typeof cur.userData?.droneId === 'string') {
+        return cur.userData.droneId;
+      }
+      cur = cur.parent;
+    }
+    return null;
+  }
+
   private handleTapRaycast(clientX: number, clientY: number): void {
     const rect = this.webglCanvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+    const tapX = clientX - rect.left;
+    const tapY = clientY - rect.top;
     const ndc = new THREE.Vector2(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
+      (tapX / rect.width) * 2 - 1,
+      -(tapY / rect.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(ndc, this.camera);
 
@@ -647,9 +1221,35 @@ export class BattleRenderer3D {
     }
     const hits = this.raycaster.intersectObjects(enemyRoots, true);
     if (hits.length > 0) {
+      const hitId = this.findAncestorDroneId(hits[0].object);
+      if (hitId && this.onSelectEnemyId) {
+        this.onSelectEnemyId(hitId);
+        return;
+      }
       const pt = hits[0].point;
       const arenaPt = worldToArena(pt.x, pt.z);
       this.onTapEnemy(arenaPt.x, arenaPt.y);
+      return;
+    }
+
+    // FPV 等の遠距離視認向けスクリーン空間フォールバック
+    const maxRadiusPx = this.cameraMode === 'overview' ? 36 : 52;
+    let bestEnemy: ProjectedEnemyMarker | null = null;
+    let bestDist = maxRadiusPx;
+    for (const m of this.projectedEnemies) {
+      if (!m.inFront || !m.onScreen) continue;
+      const d = Math.hypot(m.sx - tapX, m.sy - tapY);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestEnemy = m;
+      }
+    }
+    if (bestEnemy) {
+      if (this.onSelectEnemyId) {
+        this.onSelectEnemyId(bestEnemy.id);
+      } else {
+        this.onTapEnemy(bestEnemy.arenaX, bestEnemy.arenaY);
+      }
       return;
     }
 
@@ -661,7 +1261,14 @@ export class BattleRenderer3D {
   }
 
   public toggleCameraMode(): CameraMode {
-    this.cameraMode = this.cameraMode === 'overview' ? 'follow' : 'overview';
+    if (this.cameraMode === 'fpv') {
+      this.cameraMode = 'follow';
+    } else if (this.cameraMode === 'follow') {
+      this.cameraMode = 'overview';
+    } else {
+      this.cameraMode = 'fpv';
+      this.resetFpvSmoothing();
+    }
     return this.cameraMode;
   }
 
@@ -669,10 +1276,17 @@ export class BattleRenderer3D {
     return this.cameraMode;
   }
 
+  public resetFpvSmoothing(): void {
+    this.fpvSmooth.initialized = false;
+    this.fpvLookYaw = 0;
+    this.fpvLookPitch = 0;
+  }
+
   public resetCamera(): void {
     this.camAzimuth = 0.0;
     this.camPolar = 0.78;
     this.camZoom = 1.0;
+    this.resetFpvSmoothing();
   }
 
   public render(state: BattleState): void {
@@ -702,7 +1316,7 @@ export class BattleRenderer3D {
 }
 
 // ============================================================
-// 2. カスタム画面用 3D ターンテーブル
+// 2. カスタム・ホーム画面用 3D ターンテーブル
 // ============================================================
 export class CustomPreview3D {
   private canvas: HTMLCanvasElement;
@@ -712,6 +1326,7 @@ export class CustomPreview3D {
   private turntable = new THREE.Group();
   private rig: DroneMeshRig | null = null;
   private loadoutKey = '';
+  private screenOffsetX: number;
 
   private userAngle = -Math.PI / 5;
   private userPitch = 0.42;
@@ -720,8 +1335,9 @@ export class CustomPreview3D {
   private lastY = 0;
   private elapsed = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options: { screenOffsetX?: number } = {}) {
     this.canvas = canvas;
+    this.screenOffsetX = options.screenOffsetX ?? 0;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0a1119);
 
@@ -729,7 +1345,6 @@ export class CustomPreview3D {
     this.renderer = createSafeWebGLRenderer(canvas);
     addStandardLights(this.scene);
 
-    // 整備台プラットフォーム
     const pad = new THREE.Mesh(
       new THREE.CylinderGeometry(2.9, 3.2, 0.22, 24),
       new THREE.MeshStandardMaterial({
@@ -829,12 +1444,19 @@ export class CustomPreview3D {
 
     const dist = computePreviewCameraDistance(this.camera.aspect, this.camera.fov);
     const horiz = Math.cos(this.userPitch) * dist;
+    const shift =
+      this.screenOffsetX !== 0 && this.camera.aspect > 1.05
+        ? dist * this.screenOffsetX
+        : 0;
+    const shiftX = Math.sin(this.userAngle) * shift;
+    const shiftZ = -Math.cos(this.userAngle) * shift;
+
     this.camera.position.set(
-      Math.cos(this.userAngle) * horiz,
+      Math.cos(this.userAngle) * horiz + shiftX,
       1.35 + Math.sin(this.userPitch) * dist,
-      Math.sin(this.userAngle) * horiz,
+      Math.sin(this.userAngle) * horiz + shiftZ,
     );
-    this.camera.lookAt(0, 1.35, 0);
+    this.camera.lookAt(shiftX, 1.35, shiftZ);
 
     if (this.renderer) {
       this.renderer.render(this.scene, this.camera);
@@ -896,7 +1518,10 @@ export class DryFireBench3D {
     this.elapsed += dt;
 
     const instability = clamp(1 - sim.stability / 100, 0, 1);
-    const spreadRad = 0.03 + Math.pow(instability, 1.35) * 0.3 + Math.min(0.18, Math.abs(sim.omega) * 0.065);
+    const spreadRad =
+      0.03 +
+      Math.pow(instability, 1.35) * 0.3 +
+      Math.min(0.18, Math.abs(sim.omega) * 0.065);
 
     if (this.rig) {
       updateDroneRigVisuals(this.rig, {

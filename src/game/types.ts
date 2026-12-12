@@ -363,6 +363,8 @@ export interface BattleState {
   result: BattleResultSummary | null;
 }
 
+export type SceneId = 'home' | 'battle' | 'custom' | 'control';
+
 export interface SaveData {
   loadout: Loadout;
   control: ControlProfile;

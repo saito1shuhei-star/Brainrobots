@@ -18,6 +18,7 @@ import {
   FIXED_DT,
   stepBattle,
   trySelectEnemyAtPoint,
+  trySelectEnemyById,
 } from './game/physics';
 import {
   CALIBRATION_EXP_GAIN,
@@ -29,7 +30,6 @@ import {
 } from './game/stats';
 import type {
   BattleState,
-  ControlProfile,
   FrameId,
   Loadout,
   MissionRank,
@@ -37,6 +37,7 @@ import type {
   PartCategory,
   PropulsionId,
   SaveData,
+  SceneId,
   TacticalOrders,
   ThermalId,
   UnlockedParts,
@@ -45,11 +46,10 @@ import type {
 import { BattleView } from './ui/battleView';
 import { ControlView } from './ui/controlView';
 import { CustomView } from './ui/customView';
+import { HomeView } from './ui/homeView';
 
 const SAVE_KEY = 'brainrobots_v03_save';
 const LEGACY_KEYS = ['brainrobots_v02_save', 'brainrobots_v01_save'] as const;
-
-type ActiveTab = 'battle' | 'custom' | 'control';
 
 function cloneInitialUnlocked(): UnlockedParts {
   return {
@@ -207,7 +207,8 @@ function persistSaveData(save: SaveData): void {
 
 class AppController {
   private save: SaveData;
-  private activeTab: ActiveTab = 'battle';
+  private activeScene: SceneId = 'home';
+  private battlePaused = false;
   private orders: TacticalOrders = {
     range: 'mid',
     priority: 'nearest',
@@ -216,12 +217,12 @@ class AppController {
   private battleState: BattleState;
   private battleResultCommitted = false;
 
-  private headerMetaEl!: HTMLElement;
-  private tabButtons!: NodeListOf<HTMLButtonElement>;
+  private panelHome!: HTMLElement;
   private panelBattle!: HTMLElement;
   private panelCustom!: HTMLElement;
   private panelControl!: HTMLElement;
 
+  private homeView: HomeView;
   private battleView: BattleView;
   private customView: CustomView;
   private controlView: ControlView;
@@ -235,55 +236,61 @@ class AppController {
 
     root.innerHTML = `
       <div class="app-shell">
-        <header class="top-bar">
-          <div class="brand">
-            <span class="brand-name">BRAINROBOTS</span>
-            <span class="brand-ver">v0.3 3D</span>
-          </div>
-
-          <nav class="main-tabs" role="tablist">
-            <button type="button" class="main-tab active" data-tab="battle">戦闘</button>
-            <button type="button" class="main-tab" data-tab="custom">カスタム</button>
-            <button type="button" class="main-tab" data-tab="control">姿勢制御</button>
-          </nav>
-
-          <div class="header-meta" data-role="header-meta"></div>
-        </header>
-
-        <main class="main-content">
-          <div class="tab-panel active" data-panel="battle"></div>
-          <div class="tab-panel" data-panel="custom"></div>
-          <div class="tab-panel" data-panel="control"></div>
-        </main>
+        <section class="scene-panel active" data-scene="home"></section>
+        <section class="scene-panel" data-scene="battle"></section>
+        <section class="scene-panel" data-scene="custom"></section>
+        <section class="scene-panel" data-scene="control"></section>
       </div>
     `;
 
-    this.headerMetaEl = root.querySelector('[data-role="header-meta"]') as HTMLElement;
-    this.tabButtons = root.querySelectorAll<HTMLButtonElement>('[data-tab]');
-    this.panelBattle = root.querySelector('[data-panel="battle"]') as HTMLElement;
-    this.panelCustom = root.querySelector('[data-panel="custom"]') as HTMLElement;
-    this.panelControl = root.querySelector('[data-panel="control"]') as HTMLElement;
+    this.panelHome = root.querySelector('[data-scene="home"]') as HTMLElement;
+    this.panelBattle = root.querySelector('[data-scene="battle"]') as HTMLElement;
+    this.panelCustom = root.querySelector('[data-scene="custom"]') as HTMLElement;
+    this.panelControl = root.querySelector('[data-scene="control"]') as HTMLElement;
 
-    this.battleView = new BattleView(this.panelBattle, {
+    this.homeView = new HomeView(this.panelHome, {
       onSelectMission: (missionId) => {
         if (!isMissionUnlocked(missionId, this.save.missionRecords)) return;
         this.save.selectedMissionId = missionId;
         persistSaveData(this.save);
         this.resetBattleToReady();
+        this.homeView.render(this.save);
       },
-      onStartBattle: () => {
-        this.resetBattleToReady();
-        this.battleState.phase = 'running';
-        this.battleResultCommitted = false;
-      },
+      onStartBattle: () => this.startBattleFromUi(),
+      onOpenCustom: () => this.switchScene('custom'),
+      onOpenControl: () => this.switchScene('control'),
+    });
+
+    this.battleView = new BattleView(this.panelBattle, {
+      onStartBattle: () => this.startBattleFromUi(),
       onChangeOrder: (next) => {
         this.orders = { ...this.orders, ...next };
         this.battleState.orders = { ...this.orders };
       },
-      onGoToCustomTab: () => this.switchTab('custom'),
-      onGoToControlTab: () => this.switchTab('control'),
+      onTogglePause: () => {
+        if (this.battleState.phase !== 'running') return;
+        this.battlePaused = !this.battlePaused;
+      },
+      onReturnHome: () => {
+        this.battlePaused = false;
+        this.resetBattleToReady();
+        this.switchScene('home');
+      },
+      onGoToCustom: () => {
+        this.battlePaused = false;
+        this.resetBattleToReady();
+        this.switchScene('custom');
+      },
+      onGoToControl: () => {
+        this.battlePaused = false;
+        this.resetBattleToReady();
+        this.switchScene('control');
+      },
       onTapArena: (arenaX, arenaY) => {
         trySelectEnemyAtPoint(this.battleState, arenaX, arenaY);
+      },
+      onSelectEnemyId: (enemyId) => {
+        trySelectEnemyById(this.battleState, enemyId);
       },
     });
 
@@ -294,18 +301,11 @@ class AppController {
       this.save.unlockedParts,
       this.save.researchTokens,
       {
+        onReturnHome: () => this.switchScene('home'),
         onChangeLoadout: (nextLoadout: Loadout) => {
           this.save.loadout = nextLoadout;
           persistSaveData(this.save);
-          if (this.battleState.phase !== 'running') {
-            this.resetBattleToReady();
-          }
-          this.customView.render(
-            this.save.loadout,
-            this.save.control,
-            this.save.unlockedParts,
-            this.save.researchTokens,
-          );
+          this.syncAllViewsAfterProfileChange();
         },
         onUnlockPart: (category, partId) => {
           this.handleUnlockPart(category, partId);
@@ -319,6 +319,7 @@ class AppController {
       this.save.control,
       this.save.researchTokens,
       {
+        onReturnHome: () => this.switchScene('home'),
         onLevelUp: () => {
           const ctrl = this.save.control;
           const reqExp = getExpForNextLevel(ctrl.level);
@@ -360,14 +361,7 @@ class AppController {
       },
     );
 
-    this.tabButtons.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tab = btn.dataset.tab as ActiveTab;
-        this.switchTab(tab);
-      });
-    });
-
-    this.updateHeaderMeta();
+    this.homeView.render(this.save);
     this.customView.render(
       this.save.loadout,
       this.save.control,
@@ -381,6 +375,16 @@ class AppController {
     );
 
     requestAnimationFrame((ts) => this.loop(ts));
+  }
+
+  private startBattleFromUi(): void {
+    this.resetBattleToReady();
+    this.battleState.phase = 'running';
+    this.battlePaused = false;
+    this.battleResultCommitted = false;
+    this.accumulator = 0;
+    this.battleView.onEnterBattle();
+    this.switchScene('battle');
   }
 
   private handleUnlockPart(category: PartCategory, partId: string): void {
@@ -443,56 +447,39 @@ class AppController {
     if (this.battleState.phase !== 'running') {
       this.resetBattleToReady();
     }
-    this.updateHeaderMeta();
-    if (this.activeTab === 'custom') {
+    this.homeView.render(this.save);
+    this.customView.render(
+      this.save.loadout,
+      this.save.control,
+      this.save.unlockedParts,
+      this.save.researchTokens,
+    );
+    this.controlView.render(
+      this.save.loadout,
+      this.save.control,
+      this.save.researchTokens,
+    );
+  }
+
+  private switchScene(scene: SceneId): void {
+    if (this.activeScene === scene) return;
+    this.activeScene = scene;
+
+    this.panelHome.classList.toggle('active', scene === 'home');
+    this.panelBattle.classList.toggle('active', scene === 'battle');
+    this.panelCustom.classList.toggle('active', scene === 'custom');
+    this.panelControl.classList.toggle('active', scene === 'control');
+
+    if (scene === 'home') {
+      this.homeView.render(this.save);
+    } else if (scene === 'custom') {
       this.customView.render(
         this.save.loadout,
         this.save.control,
         this.save.unlockedParts,
         this.save.researchTokens,
       );
-    } else if (this.activeTab === 'control') {
-      this.controlView.render(
-        this.save.loadout,
-        this.save.control,
-        this.save.researchTokens,
-      );
-    }
-  }
-
-  private updateHeaderMeta(): void {
-    const c: ControlProfile = this.save.control;
-    const reqExp = getExpForNextLevel(c.level);
-    const reqRt = getTokensForNextLevel(c.level);
-    const readyMark =
-      c.level < MAX_CONTROL_LEVEL &&
-      c.exp >= reqExp &&
-      this.save.researchTokens >= reqRt
-        ? ' • LvUP可'
-        : '';
-    this.headerMetaEl.innerHTML = `
-      <span class="rt-pill">RT: ${this.save.researchTokens}</span>
-      <span>制御Lv.${c.level} (${this.save.wins}勝/${this.save.battlesPlayed}戦)${readyMark}</span>
-    `;
-  }
-
-  private switchTab(tab: ActiveTab): void {
-    if (this.activeTab === tab) return;
-    this.activeTab = tab;
-
-    this.tabButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-    this.panelBattle.classList.toggle('active', tab === 'battle');
-    this.panelCustom.classList.toggle('active', tab === 'custom');
-    this.panelControl.classList.toggle('active', tab === 'control');
-
-    if (tab === 'custom') {
-      this.customView.render(
-        this.save.loadout,
-        this.save.control,
-        this.save.unlockedParts,
-        this.save.researchTokens,
-      );
-    } else if (tab === 'control') {
+    } else if (scene === 'control') {
       this.controlView.render(
         this.save.loadout,
         this.save.control,
@@ -549,7 +536,7 @@ class AppController {
     }
 
     persistSaveData(this.save);
-    this.updateHeaderMeta();
+    this.homeView.render(this.save);
   }
 
   private loop(ts: number): void {
@@ -559,23 +546,21 @@ class AppController {
     const rawDt = Math.min(0.08, (ts - this.lastFrameTs) / 1000);
     this.lastFrameTs = ts;
 
-    if (this.activeTab === 'battle') {
-      this.accumulator += rawDt;
-      while (this.accumulator >= FIXED_DT) {
-        stepBattle(this.battleState, FIXED_DT);
-        this.accumulator -= FIXED_DT;
+    if (this.activeScene === 'home') {
+      this.homeView.tick(rawDt, this.save.loadout);
+    } else if (this.activeScene === 'battle') {
+      if (!this.battlePaused) {
+        this.accumulator += rawDt;
+        while (this.accumulator >= FIXED_DT) {
+          stepBattle(this.battleState, FIXED_DT);
+          this.accumulator -= FIXED_DT;
+        }
+        this.commitBattleResultIfNeeded();
       }
-      this.commitBattleResultIfNeeded();
-      this.battleView.update(
-        this.battleState,
-        this.save.loadout,
-        this.save.control.level,
-        this.save.missionRecords,
-        this.save.endlessBestWave,
-      );
-    } else if (this.activeTab === 'custom') {
+      this.battleView.update(this.battleState, this.battlePaused);
+    } else if (this.activeScene === 'custom') {
       this.customView.tick(rawDt, this.save.loadout);
-    } else if (this.activeTab === 'control') {
+    } else if (this.activeScene === 'control') {
       this.controlView.tick(rawDt);
     }
 

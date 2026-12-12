@@ -1279,6 +1279,21 @@ export function trySelectEnemyAtPoint(
   return true;
 }
 
+export function trySelectEnemyById(
+  state: BattleState,
+  enemyId: string,
+): boolean {
+  if (state.phase !== 'running') return false;
+  const picked = state.drones.find(
+    (d) => d.alive && d.team === 'enemy' && d.id === enemyId,
+  );
+  if (!picked) return false;
+  state.manualFocusId = picked.id;
+  state.manualFocusTimer = 6.0;
+  addCallout(state, picked.x, picked.y - 24, `手動ロック ${picked.callsign}`, '#22d3ee');
+  return true;
+}
+
 // ============================================================
 // 姿勢制御タブ用：3連射試射シミュレーション
 // ============================================================
