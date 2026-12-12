@@ -669,10 +669,56 @@ button:focus-visible {
   pointer-events: none;
 }
 
+.left-flight-cluster {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(8px, 1.4vw, 12px);
+}
+
 .joystick-wrap {
   pointer-events: auto;
   flex-shrink: 0;
   padding: 2px;
+}
+
+.alt-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+
+.alt-btn {
+  appearance: none;
+  width: clamp(42px, 10.5dvh, 52px);
+  height: clamp(38px, 9.6dvh, 48px);
+  border-radius: var(--radius-md);
+  border: 1.5px solid rgba(148, 163, 184, 0.34);
+  background: rgba(12, 18, 28, 0.48);
+  box-shadow: var(--glass-highlight);
+  color: rgba(226, 232, 240, 0.88);
+  font-size: clamp(13px, 2vw, 16px);
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: none;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0.72;
+  transition:
+    opacity 0.12s var(--ease-standard),
+    border-color 0.12s var(--ease-standard),
+    background 0.12s var(--ease-standard),
+    transform 0.1s var(--ease-standard);
+}
+
+.alt-btn.active {
+  opacity: 0.98;
+  border-color: rgba(56, 189, 248, 0.85);
+  background: rgba(14, 165, 233, 0.38);
+  color: #f0f9ff;
+  transform: scale(0.94);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
 }
 
 .joystick-base {

@@ -428,10 +428,16 @@ class AppController {
       onStartBattle: () => this.startBattleFromUi(),
       onSyncInput: (input) => {
         const pendingTurn = this.battleState.playerInput.turnDeltaRad;
-        this.battleState.playerInput = { ...input, turnDeltaRad: pendingTurn };
+        const pendingPitch = this.battleState.playerInput.pitchDeltaRad;
+        this.battleState.playerInput = {
+          ...input,
+          turnDeltaRad: pendingTurn,
+          pitchDeltaRad: pendingPitch,
+        };
       },
-      onAddAimDelta: (deltaYawRad) => {
+      onAddAimDelta: (deltaYawRad, deltaPitchRad = 0) => {
         this.battleState.playerInput.turnDeltaRad += deltaYawRad;
+        this.battleState.playerInput.pitchDeltaRad += deltaPitchRad;
       },
       onActivateOverdrive: () => {
         this.sound.unlock();

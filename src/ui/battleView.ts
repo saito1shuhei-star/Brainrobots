@@ -6,7 +6,7 @@ import { escapeHtml } from './canvasUtils';
 export interface BattleViewCallbacks {
   onStartBattle: () => void;
   onSyncInput: (input: PlayerControlInput) => void;
-  onAddAimDelta: (deltaYawRad: number) => void;
+  onAddAimDelta: (deltaYawRad: number, deltaPitchRad?: number) => void;
   onActivateOverdrive: () => void;
   onCycleLock: () => void;
   onTogglePause: () => void;
@@ -37,6 +37,8 @@ export class BattleView {
   private odLabel!: HTMLElement;
   private fireBtn!: HTMLButtonElement;
   private boostBtn!: HTMLButtonElement;
+  private climbBtn!: HTMLButtonElement;
+  private descendBtn!: HTMLButtonElement;
   private joystickBase!: HTMLElement;
   private joystickKnob!: HTMLElement;
 
@@ -59,8 +61,11 @@ export class BattleView {
   private stickMoveRight = 0;
   private firePointerId: number | null = null;
   private fireLastX = 0;
+  private fireLastY = 0;
   private touchFiring = false;
   private touchBoosting = false;
+  private touchClimb = false;
+  private touchDescend = false;
   private mouseFiring = false;
   private mouseBoosting = false;
   private aimAssist = true;
@@ -107,9 +112,15 @@ export class BattleView {
           </div>
 
           <div class="battle-controls-bottom minimal">
-            <div class="joystick-wrap" aria-label="移動スティック">
-              <div class="joystick-base minimal" data-role="joystick-base">
-                <div class="joystick-knob" data-role="joystick-knob"></div>
+            <div class="left-flight-cluster">
+              <div class="joystick-wrap" aria-label="移動スティック">
+                <div class="joystick-base minimal" data-role="joystick-base">
+                  <div class="joystick-knob" data-role="joystick-knob"></div>
+                </div>
+              </div>
+              <div class="alt-stack" aria-label="高度操作">
+                <button type="button" class="alt-btn" data-role="climb-btn" aria-label="上昇">▲</button>
+                <button type="button" class="alt-btn" data-role="descend-btn" aria-label="降下">▼</button>
               </div>
             </div>
 
@@ -138,7 +149,7 @@ export class BattleView {
       hudCanvas,
       (ax, ay) => this.callbacks.onTapArena(ax, ay),
       (enemyId) => this.callbacks.onSelectEnemyId(enemyId),
-      (deltaYawRad) => this.callbacks.onAddAimDelta(deltaYawRad),
+      (deltaYawRad, deltaPitchRad) => this.callbacks.onAddAimDelta(deltaYawRad, deltaPitchRad),
     );
 
     this.overlayEl = q<HTMLElement>('arena-overlay');
@@ -149,6 +160,8 @@ export class BattleView {
     this.odLabel = q<HTMLElement>('od-label');
     this.fireBtn = q<HTMLButtonElement>('fire-btn');
     this.boostBtn = q<HTMLButtonElement>('boost-btn');
+    this.climbBtn = q<HTMLButtonElement>('climb-btn');
+    this.descendBtn = q<HTMLButtonElement>('descend-btn');
     this.joystickBase = q<HTMLElement>('joystick-base');
     this.joystickKnob = q<HTMLElement>('joystick-knob');
 
@@ -226,11 +239,12 @@ export class BattleView {
       if (ev.pointerId === this.stickPointerId) resetStick();
     });
 
-    // 2. FIRE ボタン（長押し連射＋指ドラッグ照準）
+    // 2. FIRE ボタン（長押し連射＋指ドラッグ3D照準）
     this.fireBtn.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       this.firePointerId = ev.pointerId;
       this.fireLastX = ev.clientX;
+      this.fireLastY = ev.clientY;
       this.touchFiring = true;
       this.fireBtn.classList.add('firing');
       try {
@@ -243,9 +257,11 @@ export class BattleView {
     this.fireBtn.addEventListener('pointermove', (ev) => {
       if (ev.pointerId !== this.firePointerId) return;
       const dx = ev.clientX - this.fireLastX;
+      const dy = ev.clientY - this.fireLastY;
       this.fireLastX = ev.clientX;
-      if (Math.abs(dx) > 0.5) {
-        this.callbacks.onAddAimDelta(dx * 0.0056);
+      this.fireLastY = ev.clientY;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        this.callbacks.onAddAimDelta(dx * 0.0056, -dy * 0.0042);
       }
     });
     const endFire = (ev: PointerEvent) => {
@@ -282,6 +298,53 @@ export class BattleView {
     this.boostBtn.addEventListener('pointerup', endBoost);
     this.boostBtn.addEventListener('pointercancel', endBoost);
 
+    // 3.5. 高度操作ボタン（▲上昇 / ▼降下）
+    let climbPid: number | null = null;
+    this.climbBtn.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      climbPid = ev.pointerId;
+      this.touchClimb = true;
+      this.climbBtn.classList.add('active');
+      try {
+        this.climbBtn.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore
+      }
+      this.pushInputState();
+    });
+    const endClimb = (ev: PointerEvent) => {
+      if (ev.pointerId !== climbPid) return;
+      climbPid = null;
+      this.touchClimb = false;
+      this.climbBtn.classList.remove('active');
+      this.pushInputState();
+    };
+    this.climbBtn.addEventListener('pointerup', endClimb);
+    this.climbBtn.addEventListener('pointercancel', endClimb);
+
+    let descendPid: number | null = null;
+    this.descendBtn.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      descendPid = ev.pointerId;
+      this.touchDescend = true;
+      this.descendBtn.classList.add('active');
+      try {
+        this.descendBtn.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore
+      }
+      this.pushInputState();
+    });
+    const endDescend = (ev: PointerEvent) => {
+      if (ev.pointerId !== descendPid) return;
+      descendPid = null;
+      this.touchDescend = false;
+      this.descendBtn.classList.remove('active');
+      this.pushInputState();
+    };
+    this.descendBtn.addEventListener('pointerup', endDescend);
+    this.descendBtn.addEventListener('pointercancel', endDescend);
+
     // 4. PC キーボード＆Pointer Lock マウス操作
     window.addEventListener('keydown', (ev) => {
       if (!this.isSceneActive) return;
@@ -289,6 +352,8 @@ export class BattleView {
       if (
         code === 'Space' ||
         code === 'Tab' ||
+        code === 'PageUp' ||
+        code === 'PageDown' ||
         code === 'ArrowUp' ||
         code === 'ArrowDown' ||
         code === 'ArrowLeft' ||
@@ -334,7 +399,7 @@ export class BattleView {
 
     window.addEventListener('mousemove', (ev) => {
       if (!this.isSceneActive || !this.isPointerLocked) return;
-      this.callbacks.onAddAimDelta(ev.movementX * 0.0036);
+      this.callbacks.onAddAimDelta(ev.movementX * 0.0036, -ev.movementY * 0.0032);
     });
 
     window.addEventListener('mousedown', (ev) => {
@@ -382,12 +447,16 @@ export class BattleView {
     this.firePointerId = null;
     this.touchFiring = false;
     this.touchBoosting = false;
+    this.touchClimb = false;
+    this.touchDescend = false;
     this.mouseFiring = false;
     this.mouseBoosting = false;
     this.joystickKnob.style.transform = 'translate(0px, 0px)';
     this.joystickBase.classList.remove('active');
     this.fireBtn.classList.remove('firing');
     this.boostBtn.classList.remove('active');
+    this.climbBtn.classList.remove('active');
+    this.descendBtn.classList.remove('active');
     this.pushInputState();
   }
 
@@ -401,16 +470,20 @@ export class BattleView {
 
   private pushInputState(): void {
     const k = this.pressedKeys;
-    const keyFwd =
-      (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) -
-      (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    const keyFwd = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
     const keyRight = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+    const keyUp =
+      (k.has('KeyE') || k.has('PageUp') ? 1 : 0) -
+      (k.has('KeyQ') || k.has('PageDown') ? 1 : 0);
     const keyTurn =
-      (k.has('KeyE') || k.has('ArrowRight') ? 1 : 0) -
-      (k.has('KeyQ') || k.has('ArrowLeft') ? 1 : 0);
+      (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
+    const keyPitch =
+      (k.has('ArrowUp') ? 1 : 0) - (k.has('ArrowDown') ? 1 : 0);
 
+    const touchUp = (this.touchClimb ? 1 : 0) - (this.touchDescend ? 1 : 0);
     const moveForward = Math.max(-1, Math.min(1, this.stickMoveFwd + keyFwd));
     const moveRight = Math.max(-1, Math.min(1, this.stickMoveRight + keyRight));
+    const moveUp = Math.max(-1, Math.min(1, touchUp + keyUp));
     const firing = this.touchFiring || this.mouseFiring || k.has('Space');
     const boosting =
       this.touchBoosting ||
@@ -422,9 +495,12 @@ export class BattleView {
     this.callbacks.onSyncInput({
       moveForward,
       moveRight,
+      moveUp,
       worldRelativeMove: this.renderer3d.getCameraMode() === 'overview',
       turnRate: keyTurn,
       turnDeltaRad: 0,
+      pitchRate: keyPitch,
+      pitchDeltaRad: 0,
       firing,
       boosting,
       cooling,
@@ -487,9 +563,10 @@ export class BattleView {
       this.odBtn.classList.remove('active');
     }
 
+    const altM = Math.max(0, Math.round(t.playerAltitudeM));
     this.enemyCountEl.textContent = t.isEndless
-      ? `W${t.wave} 残${t.enemiesRemaining}`
-      : `残 ${t.enemiesRemaining}`;
+      ? `W${t.wave} 残${t.enemiesRemaining} ・ ${altM}m`
+      : `残 ${t.enemiesRemaining} ・ ${altM}m`;
 
     const plateauLabel = this.renderer3d.getPlateauStatusLabel();
     if (plateauLabel) {
@@ -533,7 +610,7 @@ export class BattleView {
             <button type="button" class="secondary-btn" data-action="toggle-assist">照準補助: ${this.aimAssist ? 'ON' : 'OFF'}</button>
             <button type="button" class="secondary-btn" data-action="mouse-fps">🖱 FPS照準</button>
           </div>
-          <p class="mission-desc">PC操作: WASD移動 / ドラッグorマウス旋回 / Space射撃 / Shiftブースト / C冷却 / Fオーバードライブ / Tabロック / V視点</p>
+          <p class="mission-desc">PC操作: WASD移動 / E上昇・Q降下 / ドラッグorマウス3D照準 / 矢印キー照準 / Space射撃 / Shiftブースト / C冷却 / Fオーバードライブ / Tabロック / V視点</p>
           <div class="overlay-actions three">
             <button type="button" class="primary-btn" data-action="resume">戦闘再開</button>
             <button type="button" class="secondary-btn" data-action="retry">再出撃</button>

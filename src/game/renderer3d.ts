@@ -80,7 +80,9 @@ export type CameraMode = 'fpv' | 'follow' | 'overview';
 export interface FpvCameraInput {
   playerX: number;
   playerY: number;
+  playerZ?: number;
   angle: number;
+  aimPitch?: number;
   pitch: number;
   roll: number;
   recoilAnim: number;
@@ -223,15 +225,16 @@ export function computeFpvCameraPose(
     Math.cos(input.elapsed * 23) * stabilityPenalty * 0.022 * gimbalFactor;
 
   const lookPitch = clamp(input.lookPitchOffset ?? 0, -0.18, 0.18);
+  const baseAimPitch = input.aimPitch ?? 0;
   const desiredPitch = clamp(
-    -0.035 +
-      input.pitch * 0.62 * gimbalFactor +
+    baseAimPitch +
+      input.pitch * 0.42 * gimbalFactor +
       recoilKick +
       hitPitch +
       microPitch +
       lookPitch,
-    -0.24,
-    0.24,
+    -0.84,
+    0.84,
   );
   const desiredRoll = clamp(
     input.roll * 0.65 * gimbalFactor + hitRoll + microRoll,
@@ -245,20 +248,21 @@ export function computeFpvCameraPose(
     smooth.roll = desiredRoll;
     smooth.initialized = true;
   } else {
-    // 操縦レスポンスを高めて直感的なエイム感に
+    // 操縦レスポンスを高めて直感的な3Dエイム感に
     smooth.yaw = wrapAngle(smooth.yaw + wrapAngle(desiredYaw - smooth.yaw) * 0.55);
-    smooth.pitch += (desiredPitch - smooth.pitch) * 0.36;
+    smooth.pitch += (desiredPitch - smooth.pitch) * 0.52;
     smooth.roll += (desiredRoll - smooth.roll) * 0.36;
   }
 
   const wp = arenaToWorld(input.playerX, input.playerY);
+  const worldY = (input.playerZ ?? 24) * WORLD_SCALE;
   const hoverBob = Math.sin(input.elapsed * 4.5 + wp.x * 0.2) * 0.09;
   const localX = 0.46 - input.recoilAnim * 0.07 * gimbalFactor;
 
   return {
     position: {
       x: wp.x + Math.cos(input.angle) * localX,
-      y: 2.4 + hoverBob,
+      y: worldY + 0.82 + hoverBob,
       z: wp.z + Math.sin(input.angle) * localX,
     },
     yaw: smooth.yaw,
@@ -420,7 +424,7 @@ export class BattleRenderer3D {
   private hudCanvas: HTMLCanvasElement;
   private onTapEnemy: (arenaX: number, arenaY: number) => void;
   private onSelectEnemyId?: (enemyId: string) => void;
-  private onAimDelta?: (deltaYawRad: number) => void;
+  private onAimDelta?: (deltaYawRad: number, deltaPitchRad: number) => void;
 
   private renderer: THREE.WebGLRenderer | null;
   private scene: THREE.Scene;
@@ -462,10 +466,10 @@ export class BattleRenderer3D {
   private camZoom = 1.0;
   private focusTarget = new THREE.Vector3(0, 1.1, 0);
   private tpsYawSmooth = -Math.PI / 2;
+  private tpsPitchSmooth = 0;
   private tpsInitialized = false;
 
   private fpvSmooth: FpvSmoothState = { yaw: 0, pitch: 0, roll: 0, initialized: false };
-  private fpvLookPitch = 0;
   private lastFpvPose: FpvCameraPose | null = null;
   private projectedEnemies: ProjectedEnemyMarker[] = [];
 
@@ -483,7 +487,7 @@ export class BattleRenderer3D {
     hudCanvas: HTMLCanvasElement,
     onTapEnemy: (arenaX: number, arenaY: number) => void,
     onSelectEnemyId?: (enemyId: string) => void,
-    onAimDelta?: (deltaYawRad: number) => void,
+    onAimDelta?: (deltaYawRad: number, deltaPitchRad: number) => void,
   ) {
     this.webglCanvas = webglCanvas;
     this.hudCanvas = hudCanvas;
@@ -1126,13 +1130,15 @@ export class BattleRenderer3D {
       }
 
       const wPos = arenaToWorld(drone.x, drone.y);
+      const worldY = drone.z * WORLD_SCALE;
       const isPlayer = drone.team === 'player';
       const playerCooling = isPlayer && state.playerInput.cooling;
       updateDroneRigVisuals(entry.rig, {
         worldX: wPos.x,
+        worldY,
         worldZ: wPos.z,
         angle: drone.angle,
-        pitch: drone.pitch,
+        pitch: clamp(drone.aimPitch + drone.pitch, -0.82, 0.82),
         roll: drone.roll,
         recoilAnim: drone.recoilAnim,
         muzzleFlash: drone.muzzleFlash,
@@ -1153,15 +1159,16 @@ export class BattleRenderer3D {
 
       if (isPlayer && drone.alive) {
         // シャドウカメラを自機周辺へ追従させて高解像度シャドウ維持
-        this.keyLight.target.position.set(wPos.x, 0, wPos.z);
-        this.keyLight.position.set(wPos.x + 28, 56, wPos.z + 32);
+        this.keyLight.target.position.set(wPos.x, Math.max(0, worldY - 2), wPos.z);
+        this.keyLight.position.set(wPos.x + 28, Math.max(56, worldY + 46), wPos.z + 32);
 
         // 射撃時の動的マズルポイントライト
         if (drone.muzzleFlash > 0) {
+          const cosEl = Math.cos(drone.aimPitch);
           this.muzzleLight.position.set(
-            wPos.x + Math.cos(drone.angle) * 2.6,
-            1.8,
-            wPos.z + Math.sin(drone.angle) * 2.6,
+            wPos.x + cosEl * Math.cos(drone.angle) * 2.6,
+            worldY + Math.sin(drone.aimPitch) * 2.6 + 0.3,
+            wPos.z + cosEl * Math.sin(drone.angle) * 2.6,
           );
           this.muzzleLight.color.set(drone.weapon.color);
           this.muzzleLight.intensity = 10 * (drone.muzzleFlash / 0.095);
@@ -1186,7 +1193,11 @@ export class BattleRenderer3D {
     if (lockedEnemy) {
       const lp = arenaToWorld(lockedEnemy.x, lockedEnemy.y);
       this.targetLockRing.visible = true;
-      this.targetLockRing.position.set(lp.x, 0.14, lp.z);
+      this.targetLockRing.position.set(
+        lp.x,
+        Math.max(0.14, lockedEnemy.z * WORLD_SCALE - 0.65),
+        lp.z,
+      );
       this.targetLockRing.rotation.z = state.elapsed * 2.4;
       const pulse = 1 + Math.sin(state.elapsed * 6) * 0.08;
       this.targetLockRing.scale.setScalar(pulse);
@@ -1263,9 +1274,12 @@ export class BattleRenderer3D {
       const p = projs[i];
       const mesh = this.ensureBulletMesh(i);
       const wp = arenaToWorld(p.x, p.y);
+      const wy = p.z * WORLD_SCALE;
       mesh.visible = true;
-      mesh.position.set(wp.x, 1.55, wp.z);
-      mesh.rotation.y = -Math.atan2(p.vy, p.vx);
+      mesh.position.set(wp.x, wy, wp.z);
+      mesh.rotation.order = 'YZX';
+      const horizSpd = Math.max(1e-4, Math.hypot(p.vx, p.vy));
+      mesh.rotation.set(0, -Math.atan2(p.vy, p.vx), Math.atan2(p.vz, horizSpd));
       if (p.kind === 'laser') {
         mesh.scale.set(6.4, 0.62, 0.62);
       } else if (p.kind === 'emp') {
@@ -1294,12 +1308,13 @@ export class BattleRenderer3D {
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
       const wp = arenaToWorld(p.x, p.y);
+      const wy = Math.max(0.2, p.z * WORLD_SCALE);
       const lifeRatio = clamp(p.life / Math.max(0.01, p.maxLife), 0, 1);
 
       if (p.kind === 'ring') {
         const ring = this.ensureRingMesh(ringIdx++);
         ring.visible = true;
-        ring.position.set(wp.x, 1.48, wp.z);
+        ring.position.set(wp.x, wy, wp.z);
         const expand = 0.9 + (1 - lifeRatio) * 8.2;
         ring.scale.setScalar(expand);
         const mat = ring.material as THREE.MeshBasicMaterial;
@@ -1307,13 +1322,13 @@ export class BattleRenderer3D {
         mat.opacity = lifeRatio * 0.86;
         if (lifeRatio > maxRingFlash) {
           maxRingFlash = lifeRatio;
-          this.explosionLight.position.set(wp.x, 2.8, wp.z);
+          this.explosionLight.position.set(wp.x, wy + 1.2, wp.z);
           this.explosionLight.color.set(p.color);
         }
       } else if (p.kind === 'debris') {
         const deb = this.ensureDebrisMesh(debrisIdx++);
         deb.visible = true;
-        const arcY = 1.48 + Math.sin((1 - lifeRatio) * Math.PI) * 2.6;
+        const arcY = wy + Math.sin((1 - lifeRatio) * Math.PI) * 1.8;
         deb.position.set(wp.x, Math.max(0.22, arcY), wp.z);
         deb.rotation.set(
           state.elapsed * 6.5 + i,
@@ -1327,8 +1342,8 @@ export class BattleRenderer3D {
       } else {
         const mesh = this.ensureParticleMesh(basicIdx++);
         mesh.visible = true;
-        const lift = p.kind === 'trail' ? 0.0 : (1 - lifeRatio) * (p.kind === 'smoke' ? 1.8 : 1.0);
-        mesh.position.set(wp.x, 1.48 + lift, wp.z);
+        const lift = p.kind === 'trail' ? 0.0 : (1 - lifeRatio) * (p.kind === 'smoke' ? 1.4 : 0.6);
+        mesh.position.set(wp.x, wy + lift, wp.z);
         const sz =
           p.kind === 'trail'
             ? p.size * 0.25 * lifeRatio
@@ -1356,7 +1371,7 @@ export class BattleRenderer3D {
     const speedRatio =
       player && player.alive
         ? clamp(
-            Math.hypot(player.vx, player.vy) / Math.max(100, player.stats.maxSpeed) +
+            Math.hypot(player.vx, player.vy, player.vz) / Math.max(100, player.stats.maxSpeed) +
               player.boostIntensity * 0.35,
             0,
             1.4,
@@ -1400,16 +1415,15 @@ export class BattleRenderer3D {
         ? state.drones.find((d) => d.id === player.targetId && d.alive) ?? null
         : null;
 
-    // 1. FPV（コクピット／機首カメラ）
+    // 1. FPV（コクピット／機首カメラ：3D高度＋3D仰角完全追従）
     if (this.cameraMode === 'fpv' && player && player.alive) {
-      if (this.activePointers.size === 0) {
-        this.fpvLookPitch *= 0.92;
-      }
       const pose = computeFpvCameraPose(
         {
           playerX: player.x,
           playerY: player.y,
+          playerZ: player.z,
           angle: player.angle,
+          aimPitch: player.aimPitch,
           pitch: player.pitch,
           roll: player.roll,
           recoilAnim: player.recoilAnim,
@@ -1420,7 +1434,6 @@ export class BattleRenderer3D {
           targetX: lockedEnemy?.x ?? null,
           targetY: lockedEnemy?.y ?? null,
           elapsed: state.elapsed,
-          lookPitchOffset: this.fpvLookPitch,
         },
         this.fpvSmooth,
       );
@@ -1435,39 +1448,50 @@ export class BattleRenderer3D {
     this.lastFpvPose = null;
     this.camera.rotation.order = 'XYZ';
 
-    // 2. 本格 TPS 追従カメラ（自機後方・上方から機首方向へ回転追従！）
+    // 2. 本格 3D TPS 追従カメラ（自機後方・3D高度＋仰角方向へ滑らか追従）
     if (this.cameraMode === 'follow' && player && player.alive) {
       const wp = arenaToWorld(player.x, player.y);
+      const playerY = player.z * WORLD_SCALE;
       if (!this.tpsInitialized) {
         this.tpsYawSmooth = player.angle;
+        this.tpsPitchSmooth = player.aimPitch;
         this.tpsInitialized = true;
       } else {
         this.tpsYawSmooth = wrapAngle(
           this.tpsYawSmooth + wrapAngle(player.angle - this.tpsYawSmooth) * 0.28,
         );
+        this.tpsPitchSmooth += (player.aimPitch - this.tpsPitchSmooth) * 0.3;
       }
-      const fwdX = Math.cos(this.tpsYawSmooth);
-      const fwdZ = Math.sin(this.tpsYawSmooth);
+      const cosEl = Math.cos(this.tpsPitchSmooth);
+      const sinEl = Math.sin(this.tpsPitchSmooth);
+      const horizFwdX = Math.cos(this.tpsYawSmooth);
+      const horizFwdZ = Math.sin(this.tpsYawSmooth);
       const backDist = 11.2 / this.camZoom;
-      const height = 4.6 + (1 - this.camZoom) * 2.2;
-      const camX = wp.x - fwdX * backDist;
-      const camZ = wp.z - fwdZ * backDist;
+      const camX = wp.x - horizFwdX * backDist;
+      const camZ = wp.z - horizFwdZ * backDist;
+      const camY = Math.max(
+        1.2,
+        playerY + 3.0 + (1 - this.camZoom) * 1.8 - sinEl * backDist * 0.56,
+      );
 
-      const lookAhead = 22.0;
-      const lookX = wp.x + fwdX * lookAhead;
-      const lookZ = wp.z + fwdZ * lookAhead;
-      this.camera.position.set(camX, height, camZ);
-      this.camera.lookAt(lookX, 1.7, lookZ);
+      const lookAhead = 28.0;
+      const lookX = wp.x + cosEl * horizFwdX * lookAhead;
+      const lookY = Math.max(0.6, playerY + 0.5 + sinEl * lookAhead);
+      const lookZ = wp.z + cosEl * horizFwdZ * lookAhead;
+      this.camera.position.set(camX, camY, camZ);
+      this.camera.lookAt(lookX, lookY, lookZ);
       this.camera.updateMatrixWorld();
       return;
     }
 
     // 3. 俯瞰（TACTICAL）カメラ
     let desiredTargetX = 0;
+    let desiredTargetY = 3.0;
     let desiredTargetZ = 0;
     if (player && player.alive) {
       const wp = arenaToWorld(player.x, player.y);
       desiredTargetX = wp.x * 0.45;
+      desiredTargetY = clamp(player.z * WORLD_SCALE * 0.5, 1.5, 14);
       desiredTargetZ = wp.z * 0.45;
     }
     const baseDist = computeOverviewCameraDistance(
@@ -1477,12 +1501,12 @@ export class BattleRenderer3D {
     );
 
     this.focusTarget.x += (desiredTargetX - this.focusTarget.x) * 0.12;
+    this.focusTarget.y += (desiredTargetY - this.focusTarget.y) * 0.12;
     this.focusTarget.z += (desiredTargetZ - this.focusTarget.z) * 0.12;
-    this.focusTarget.y = 1.2;
 
     const dist = baseDist / this.camZoom;
     const horiz = Math.cos(this.camPolar) * dist;
-    const camY = Math.sin(this.camPolar) * dist;
+    const camY = this.focusTarget.y + Math.sin(this.camPolar) * dist;
     const camX = this.focusTarget.x + Math.sin(this.camAzimuth) * horiz;
     const camZ = this.focusTarget.z + Math.cos(this.camAzimuth) * horiz;
 
@@ -1555,6 +1579,7 @@ export class BattleRenderer3D {
 
     const player = state.drones.find((d) => d.team === 'player');
     const lockedId = player?.targetId ?? null;
+    const playerZ = player?.z ?? 24;
 
     for (const d of state.drones) {
       if (!d.alive || d.team !== 'enemy') continue;
@@ -1565,6 +1590,26 @@ export class BattleRenderer3D {
       ctx.beginPath();
       ctx.arc(ex, ey, isLocked ? 2.8 : 2.2, 0, Math.PI * 2);
       ctx.fill();
+
+      // 高度差が ±3.5m 以上ある敵には極小の高低マーカー（▲/▼）を表示
+      const dzM = (d.z - playerZ) * WORLD_SCALE;
+      if (Math.abs(dzM) >= 3.5) {
+        const up = dzM > 0;
+        const cx = ex + 4.5;
+        const cy = ey;
+        ctx.beginPath();
+        if (up) {
+          ctx.moveTo(cx, cy - 2.6);
+          ctx.lineTo(cx - 2.2, cy + 1.6);
+          ctx.lineTo(cx + 2.2, cy + 1.6);
+        } else {
+          ctx.moveTo(cx, cy + 2.6);
+          ctx.lineTo(cx - 2.2, cy - 1.6);
+          ctx.lineTo(cx + 2.2, cy - 1.6);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
     if (player && player.alive) {
@@ -1596,7 +1641,7 @@ export class BattleRenderer3D {
   ): void {
     const lead = computeLeadPoint(player, lockedEnemy);
     const wp = arenaToWorld(lead.x, lead.y);
-    this.projWorldVec.set(wp.x, 1.65, wp.z);
+    this.projWorldVec.set(wp.x, lead.z * WORLD_SCALE, wp.z);
     const proj = projectWorldToScreen(this.projWorldVec, this.camera, width, height);
     if (!proj.onScreen) return;
 
@@ -1665,7 +1710,7 @@ export class BattleRenderer3D {
     for (const drone of state.drones) {
       if (!drone.alive) continue;
       const wp = arenaToWorld(drone.x, drone.y);
-      this.projWorldVec.set(wp.x, 3.4, wp.z);
+      this.projWorldVec.set(wp.x, drone.z * WORLD_SCALE + 1.9, wp.z);
       const proj = projectWorldToScreen(this.projWorldVec, this.camera, width, height);
 
       if (drone.team === 'enemy') {
@@ -1724,13 +1769,14 @@ export class BattleRenderer3D {
     width: number,
     height: number,
   ): void {
-    // 銃口延長線上の照準点を投影して TPS レティクルを表示
+    // 3D銃口延長線上の照準点を投影して TPS レティクルを表示
     const pwp = arenaToWorld(player.x, player.y);
     const aimDistWorld = 34;
+    const cosEl = Math.cos(player.aimPitch);
     this.projWorldVec.set(
-      pwp.x + Math.cos(player.angle) * aimDistWorld,
-      1.65,
-      pwp.z + Math.sin(player.angle) * aimDistWorld,
+      pwp.x + cosEl * Math.cos(player.angle) * aimDistWorld,
+      Math.max(0.4, player.z * WORLD_SCALE + Math.sin(player.aimPitch) * aimDistWorld),
+      pwp.z + cosEl * Math.sin(player.angle) * aimDistWorld,
     );
     const aimProj = projectWorldToScreen(this.projWorldVec, this.camera, width, height);
     const rx = aimProj.onScreen ? aimProj.sx : width * 0.5;
@@ -1780,7 +1826,7 @@ export class BattleRenderer3D {
     for (const enemy of state.drones) {
       if (!enemy.alive || enemy.team !== 'enemy') continue;
       const wp = arenaToWorld(enemy.x, enemy.y);
-      this.projWorldVec.set(wp.x, 1.65, wp.z);
+      this.projWorldVec.set(wp.x, enemy.z * WORLD_SCALE, wp.z);
       const proj = projectWorldToScreen(this.projWorldVec, this.camera, width, height);
 
       this.projectedEnemies.push({
@@ -1794,8 +1840,14 @@ export class BattleRenderer3D {
       });
 
       const isLocked = player.targetId === enemy.id;
-      const distUnits = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+      const distUnits = Math.hypot(
+        enemy.x - player.x,
+        enemy.y - player.y,
+        enemy.z - player.z,
+      );
       const distM = Math.max(1, Math.round(distUnits * WORLD_SCALE));
+      const dzM = Math.round((enemy.z - player.z) * WORLD_SCALE);
+      const altArrow = dzM >= 4 ? ' ▲' : dzM <= -4 ? ' ▼' : '';
 
       if (proj.onScreen) {
         const boxHalf = clamp(420 / Math.max(16, distUnits * WORLD_SCALE + 6), 11, 30);
@@ -1824,7 +1876,7 @@ export class BattleRenderer3D {
         ctx.fillStyle = isLocked ? '#a5f3fc' : 'rgba(253, 164, 175, 0.85)';
         ctx.font = 'bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(`${distM}m`, ex, ey - boxHalf - 4);
+        ctx.fillText(`${distM}m${altArrow}`, ex, ey - boxHalf - 4);
 
         const barW = Math.max(26, boxHalf * 1.8);
         const bx = ex - barW * 0.5;
@@ -2002,8 +2054,8 @@ export class BattleRenderer3D {
   ): void {
     for (const c of state.callouts) {
       const wp = arenaToWorld(c.x, c.y);
-      const lift = (1 - c.life / c.maxLife) * 2.4;
-      this.projWorldVec.set(wp.x, 3.6 + lift, wp.z);
+      const lift = (1 - c.life / c.maxLife) * 2.0;
+      this.projWorldVec.set(wp.x, c.z * WORLD_SCALE + 1.4 + lift, wp.z);
       const proj = projectWorldToScreen(this.projWorldVec, this.camera, width, height);
       if (!proj.inFront || proj.ndcZ > 1) continue;
 
@@ -2053,11 +2105,8 @@ export class BattleRenderer3D {
         }
         if (this.dragMoved) {
           if (this.cameraMode === 'fpv' || this.cameraMode === 'follow') {
-            // 右画面ドラッグで機首をダイレクト旋回！
-            this.onAimDelta?.(dx * 0.0056);
-            if (this.cameraMode === 'fpv') {
-              this.fpvLookPitch = clamp(this.fpvLookPitch - dy * 0.0025, -0.16, 0.16);
-            }
+            // 右画面ドラッグで機首を3Dダイレクト旋回＋仰角チルト！
+            this.onAimDelta?.(dx * 0.0056, -dy * 0.0042);
           } else {
             this.camAzimuth = clamp(this.camAzimuth - dx * 0.007, -0.85, 0.85);
             this.camPolar = clamp(this.camPolar + dy * 0.006, 0.46, 1.2);
@@ -2197,7 +2246,7 @@ export class BattleRenderer3D {
   public resetFpvSmoothing(): void {
     this.fpvSmooth.initialized = false;
     this.tpsInitialized = false;
-    this.fpvLookPitch = 0;
+    this.tpsPitchSmooth = 0;
   }
 
   public resetCamera(): void {

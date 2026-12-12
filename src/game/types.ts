@@ -315,12 +315,18 @@ export interface PlayerControlInput {
   moveForward: number;
   /** 左右ストレイフ (-1..+1) */
   moveRight: number;
+  /** 垂直上昇・降下 (-1: 降下, +1: 上昇) */
+  moveUp: number;
   /** 俯瞰カメラ時のワールド基準移動 */
   worldRelativeMove: boolean;
   /** キーボード等による連続旋回 (-1: 左, +1: 右) */
   turnRate: number;
+  /** キーボード等による連続ピッチ照準 (-1: 下, +1: 上) */
+  pitchRate: number;
   /** マウス／タッチ右ドラッグによる直接旋回角 (rad) */
   turnDeltaRad: number;
+  /** マウス／タッチ上下ドラッグによる直接仰角 (rad) */
+  pitchDeltaRad: number;
   /** 射撃トリガー（押しっぱなし連射） */
   firing: boolean;
   /** ブーストスラスター回避 */
@@ -347,11 +353,16 @@ export interface DroneEntity {
   weapon: WeaponPart;
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   angle: number;
   omega: number;
   desiredAngle: number;
+  /** 3D 仰角照準 (-0.68..+0.68 rad, 正=上向き) */
+  aimPitch: number;
+  desiredAimPitch: number;
   pitch: number;
   pitchVel: number;
   roll: number;
@@ -398,10 +409,13 @@ export interface Projectile {
   empHeatSpike?: number;
   x: number;
   y: number;
+  z: number;
   prevX: number;
   prevY: number;
+  prevZ: number;
   vx: number;
   vy: number;
+  vz: number;
   damage: number;
   knockback: number;
   radius: number;
@@ -413,8 +427,10 @@ export interface Projectile {
 export interface Particle {
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   size: number;
   life: number;
   maxLife: number;
@@ -434,6 +450,7 @@ export type BattleAudioEvent =
 export interface FloatingCallout {
   x: number;
   y: number;
+  z: number;
   vy: number;
   text: string;
   color: string;
@@ -459,6 +476,7 @@ export interface EnemySpawnSpec {
   control: ControlProfile;
   x: number;
   y: number;
+  z?: number;
   hpScale?: number;
   fireIntervalScale?: number;
 }
@@ -517,6 +535,7 @@ export interface BattleTelemetry {
   playerBoosting: boolean;
   playerCooling: boolean;
   playerSpeed: number;
+  playerAltitudeM: number;
   aimAssist: boolean;
 }
 

@@ -8,6 +8,7 @@ import {
 import { WEAPONS } from '../data/parts';
 import { clamp, computeStats } from './stats';
 import type {
+  ArenaEnvironment,
   BattleAudioEvent,
   BattleResultSummary,
   BattleState,
@@ -29,6 +30,24 @@ import type {
 } from './types';
 
 export const FIXED_DT = 1 / 60;
+export const MIN_ALTITUDE = 12;
+export const MAX_AIM_PITCH = 0.72;
+
+export function getArenaMaxAltitude(env?: ArenaEnvironment): number {
+  if (env === 'urban') return 340;
+  if (env === 'orbital') return 320;
+  return 200;
+}
+
+export function getDefaultSpawnAltitude(env?: ArenaEnvironment): number {
+  if (env === 'urban') return 42;
+  if (env === 'orbital') return 55;
+  return 24;
+}
+
+export function getCoverTopZ(cover: CoverRect): number {
+  return (cover.height ?? 5.2) * 10;
+}
 
 const RANGE_DISTANCE: Record<RangeOrder, number> = {
   close: 210,
@@ -40,9 +59,12 @@ export function createDefaultPlayerInput(): PlayerControlInput {
   return {
     moveForward: 0,
     moveRight: 0,
+    moveUp: 0,
     worldRelativeMove: false,
     turnRate: 0,
     turnDeltaRad: 0,
+    pitchRate: 0,
+    pitchDeltaRad: 0,
     firing: false,
     boosting: false,
     cooling: false,
@@ -57,15 +79,19 @@ export function wrapAngle(angle: number): number {
   return a;
 }
 
-function segmentIntersectsRect(
+function segmentIntersectsBox3D(
   x1: number,
   y1: number,
+  z1: number,
   x2: number,
   y2: number,
+  z2: number,
   r: CoverRect,
 ): boolean {
   const dx = x2 - x1;
   const dy = y2 - y1;
+  const dz = z2 - z1;
+  const topZ = getCoverTopZ(r);
   let t0 = 0;
   let t1 = 1;
 
@@ -74,6 +100,8 @@ function segmentIntersectsRect(
     [dx, r.x + r.w - x1],
     [-dy, y1 - r.y],
     [dy, r.y + r.h - y1],
+    [-dz, z1],
+    [dz, topZ - z1],
   ];
 
   for (const [p, q] of checks) {
@@ -93,28 +121,39 @@ function segmentIntersectsRect(
   return t0 <= t1;
 }
 
-function segmentPointDistSq(
+function segmentPointDistSq3D(
   x1: number,
   y1: number,
+  z1: number,
   x2: number,
   y2: number,
+  z2: number,
   px: number,
   py: number,
+  pz: number,
 ): number {
   const vx = x2 - x1;
   const vy = y2 - y1;
-  const lenSq = vx * vx + vy * vy;
+  const vz = z2 - z1;
+  const lenSq = vx * vx + vy * vy + vz * vz;
   if (lenSq < 1e-8) {
     const dx = px - x1;
     const dy = py - y1;
-    return dx * dx + dy * dy;
+    const dz = pz - z1;
+    return dx * dx + dy * dy + dz * dz;
   }
-  const t = clamp(((px - x1) * vx + (py - y1) * vy) / lenSq, 0, 1);
+  const t = clamp(
+    ((px - x1) * vx + (py - y1) * vy + (pz - z1) * vz) / lenSq,
+    0,
+    1,
+  );
   const cx = x1 + vx * t;
   const cy = y1 + vy * t;
+  const cz = z1 + vz * t;
   const dx = px - cx;
   const dy = py - cy;
-  return dx * dx + dy * dy;
+  const dz = pz - cz;
+  return dx * dx + dy * dy + dz * dz;
 }
 
 export function hasLineOfSight(
@@ -123,9 +162,11 @@ export function hasLineOfSight(
   x2: number,
   y2: number,
   covers: CoverRect[],
+  z1 = 24,
+  z2 = 24,
 ): boolean {
   for (const cover of covers) {
-    if (segmentIntersectsRect(x1, y1, x2, y2, cover)) {
+    if (segmentIntersectsBox3D(x1, y1, z1, x2, y2, z2, cover)) {
       return false;
     }
   }
@@ -138,9 +179,11 @@ function findBlockingCover(
   x2: number,
   y2: number,
   covers: CoverRect[],
+  z1 = 24,
+  z2 = 24,
 ): CoverRect | null {
   for (const cover of covers) {
-    if (segmentIntersectsRect(x1, y1, x2, y2, cover)) {
+    if (segmentIntersectsBox3D(x1, y1, z1, x2, y2, z2, cover)) {
       return cover;
     }
   }
@@ -158,6 +201,7 @@ function createDroneEntity(params: {
   control: ControlProfile;
   x: number;
   y: number;
+  z: number;
   angle: number;
   hpScale?: number;
   fireIntervalScale?: number;
@@ -178,11 +222,15 @@ function createDroneEntity(params: {
     weapon,
     x: params.x,
     y: params.y,
+    z: params.z,
     vx: 0,
     vy: 0,
+    vz: 0,
     angle: params.angle,
     omega: 0,
     desiredAngle: params.angle,
+    aimPitch: 0,
+    desiredAimPitch: 0,
     pitch: 0,
     pitchVel: 0,
     roll: 0,
@@ -230,6 +278,7 @@ export function createBattleState(
       }
     : mission;
 
+  const defaultAlt = getDefaultSpawnAltitude(effectiveMission.environment);
   const drones: DroneEntity[] = [];
   drones.push(
     createDroneEntity({
@@ -243,6 +292,7 @@ export function createBattleState(
       control: playerControl,
       x: ARENA_WIDTH * 0.5,
       y: ARENA_HEIGHT - 190,
+      z: defaultAlt,
       angle: -Math.PI / 2,
     }),
   );
@@ -260,6 +310,7 @@ export function createBattleState(
         control: spec.control,
         x: spec.x,
         y: spec.y,
+        z: spec.z ?? defaultAlt + (idx % 3) * 26,
         angle: Math.PI / 2,
         hpScale: spec.hpScale,
         fireIntervalScale: spec.fireIntervalScale,
@@ -325,9 +376,9 @@ export function activateTacticalOverdrive(state: BattleState): boolean {
   player.stability = 100;
   player.aimJitterOffset = 0;
 
-  spawnParticles(state, player.x, player.y, 1, '#22d3ee', 'ring', 0, 0.45);
-  spawnParticles(state, player.x, player.y, 14, '#67e8f9', 'vent', 125, 0.42);
-  addCallout(state, player.x, player.y - 30, 'TACTICAL OVERDRIVE!', '#38bdf8');
+  spawnParticles(state, player.x, player.y, 1, '#22d3ee', 'ring', 0, 0.45, player.z);
+  spawnParticles(state, player.x, player.y, 14, '#67e8f9', 'vent', 125, 0.42, player.z);
+  addCallout(state, player.x, player.y - 30, 'TACTICAL OVERDRIVE!', '#38bdf8', player.z + 18);
   pushAudioEvent(state, { type: 'overdrive' });
   return true;
 }
@@ -353,6 +404,7 @@ function addCallout(
   y: number,
   text: string,
   color: string,
+  z = 26,
 ): void {
   if (state.callouts.length > 14) {
     state.callouts.shift();
@@ -360,6 +412,7 @@ function addCallout(
   state.callouts.push({
     x,
     y,
+    z,
     vy: -22,
     text,
     color,
@@ -377,12 +430,14 @@ function spawnParticles(
   kind: Particle['kind'],
   speedMax: number,
   life: number,
+  z = 24,
 ): void {
   for (let i = 0; i < count; i++) {
     if (state.particles.length > 300) {
       state.particles.shift();
     }
     const ang = Math.random() * Math.PI * 2;
+    const el = (Math.random() - 0.5) * Math.PI * 0.72;
     const spd = kind === 'ring' ? 0 : (0.25 + Math.random() * 0.75) * speedMax;
     const size =
       kind === 'ring'
@@ -395,8 +450,10 @@ function spawnParticles(
     state.particles.push({
       x,
       y,
-      vx: Math.cos(ang) * spd,
-      vy: Math.sin(ang) * spd,
+      z,
+      vx: Math.cos(el) * Math.cos(ang) * spd,
+      vy: Math.cos(el) * Math.sin(ang) * spd,
+      vz: Math.sin(el) * spd * 0.85,
       size,
       life,
       maxLife: life,
@@ -421,16 +478,20 @@ function selectTargetForDrone(
       if (manual) return manual;
     }
 
-    // プレイヤー直接操作時は、現在の機首照準方向に最も近い敵を自動ロック候補にする
+    // プレイヤー直接操作時は、現在の3D照準方向（方位＋仰角）に最も近い敵を自動ロック候補にする
     let best = hostiles[0];
     let bestScore = -Infinity;
     for (const candidate of hostiles) {
       const dx = candidate.x - drone.x;
       const dy = candidate.y - drone.y;
-      const dist = Math.hypot(dx, dy);
+      const dz = candidate.z - drone.z;
+      const horizDist = Math.max(1, Math.hypot(dx, dy));
+      const dist = Math.hypot(dx, dy, dz);
       const bearing = Math.atan2(dy, dx);
+      const elev = Math.atan2(dz, horizDist);
       const angDiff = Math.abs(wrapAngle(bearing - drone.angle));
-      const score = -angDiff * 650 - dist * 0.45;
+      const elDiff = Math.abs(elev - drone.aimPitch);
+      const score = -angDiff * 650 - elDiff * 480 - dist * 0.45;
       if (score > bestScore) {
         bestScore = score;
         best = candidate;
@@ -445,8 +506,13 @@ function selectTargetForDrone(
 export function computeLeadPoint(
   shooter: DroneEntity,
   target: DroneEntity,
-): { x: number; y: number } {
-  const dist = Math.hypot(target.x - shooter.x, target.y - shooter.y);
+  maxAltitude = 340,
+): { x: number; y: number; z: number } {
+  const dist = Math.hypot(
+    target.x - shooter.x,
+    target.y - shooter.y,
+    target.z - shooter.z,
+  );
   const leadFactor = clamp(
     0.45 + shooter.stats.controlSkillFactor * 0.48 + shooter.stats.leadAccuracyBonus,
     0.35,
@@ -456,6 +522,7 @@ export function computeLeadPoint(
   return {
     x: clamp(target.x + target.vx * timeToHit * leadFactor, 24, ARENA_WIDTH - 24),
     y: clamp(target.y + target.vy * timeToHit * leadFactor, 24, ARENA_HEIGHT - 24),
+    z: clamp(target.z + target.vz * timeToHit * leadFactor, MIN_ALTITUDE, maxAltitude),
   };
 }
 
@@ -503,9 +570,11 @@ function determineDesiredDistance(drone: DroneEntity, state: BattleState): numbe
 function computeAvoidanceForce(
   drone: DroneEntity,
   covers: CoverRect[],
-): { ax: number; ay: number } {
+  maxAltitude: number,
+): { ax: number; ay: number; az: number } {
   let ax = 0;
   let ay = 0;
+  let az = 0;
   const margin = drone.stats.frameRadius + 24;
 
   if (drone.x < margin) ax += (margin - drone.x) / margin;
@@ -513,7 +582,19 @@ function computeAvoidanceForce(
   if (drone.y < margin) ay += (margin - drone.y) / margin;
   if (drone.y > ARENA_HEIGHT - margin) ay -= (drone.y - (ARENA_HEIGHT - margin)) / margin;
 
+  const altMargin = 24;
+  if (drone.z < MIN_ALTITUDE + altMargin) {
+    az += (MIN_ALTITUDE + altMargin - drone.z) / altMargin;
+  }
+  if (drone.z > maxAltitude - altMargin) {
+    az -= (drone.z - (maxAltitude - altMargin)) / altMargin;
+  }
+
   for (const cover of covers) {
+    const topZ = getCoverTopZ(cover);
+    // 遮蔽物の上空を飛んでいるときは水平回避を不要にする
+    if (drone.z > topZ + 12) continue;
+
     const cx = clamp(drone.x, cover.x, cover.x + cover.w);
     const cy = clamp(drone.y, cover.y, cover.y + cover.h);
     const dx = drone.x - cx;
@@ -528,15 +609,20 @@ function computeAvoidanceForce(
       } else {
         ay += drone.y < cover.y + cover.h * 0.5 ? -1.4 : 1.4;
       }
+      if (drone.z > topZ - 26 && topZ + 22 < maxAltitude) {
+        az += 0.65;
+      }
     }
   }
 
-  return { ax, ay };
+  return { ax, ay, az };
 }
 
 function resolveDroneCollisions(state: BattleState, drone: DroneEntity): void {
   const r = drone.stats.frameRadius;
+  const halfH = Math.max(8, r * 0.55);
   const restitution = 0.28;
+  const maxAlt = getArenaMaxAltitude(state.mission.environment);
 
   if (drone.x < r) {
     drone.x = r;
@@ -574,13 +660,38 @@ function resolveDroneCollisions(state: BattleState, drone: DroneEntity): void {
     }
   }
 
+  if (drone.z < MIN_ALTITUDE) {
+    drone.z = MIN_ALTITUDE;
+    if (drone.vz < 0) {
+      drone.vz = -drone.vz * 0.22;
+    }
+  } else if (drone.z > maxAlt) {
+    drone.z = maxAlt;
+    if (drone.vz > 0) {
+      drone.vz = -drone.vz * 0.22;
+    }
+  }
+
   for (const cover of state.mission.covers) {
+    const topZ = getCoverTopZ(cover);
+    // 遮蔽物・ビル屋上より上空なら衝突せず飛び越えられる
+    if (drone.z >= topZ + halfH) continue;
+
     const nearestX = clamp(drone.x, cover.x, cover.x + cover.w);
     const nearestY = clamp(drone.y, cover.y, cover.y + cover.h);
     const dx = drone.x - nearestX;
     const dy = drone.y - nearestY;
     const distSq = dx * dx + dy * dy;
     if (distSq < r * r) {
+      // 屋上付近から降りてきた場合は屋上に乗る／跳ね返る
+      if (drone.z >= topZ - 6 && topZ + halfH <= maxAlt) {
+        drone.z = topZ + halfH;
+        if (drone.vz < 0) {
+          drone.vz = -drone.vz * 0.2;
+        }
+        continue;
+      }
+
       if (distSq > 1e-6) {
         const dist = Math.sqrt(distSq);
         const nx = dx / dist;
@@ -597,13 +708,22 @@ function resolveDroneCollisions(state: BattleState, drone: DroneEntity): void {
           drone.vy -= (1 + restitution) * vn * ny;
         }
       } else {
-        drone.y = cover.y - r;
+        // 内部に入り込んでしまった場合は最も近い側面または屋上へ脱出
+        const distLeft = Math.abs(drone.x - cover.x);
+        const distRight = Math.abs(cover.x + cover.w - drone.x);
+        const distTop = Math.abs(drone.y - cover.y);
+        const distBottom = Math.abs(cover.y + cover.h - drone.y);
+        const minEdge = Math.min(distLeft, distRight, distTop, distBottom);
+        if (minEdge === distLeft) drone.x = cover.x - r;
+        else if (minEdge === distRight) drone.x = cover.x + cover.w + r;
+        else if (minEdge === distTop) drone.y = cover.y - r;
+        else drone.y = cover.y + cover.h + r;
       }
     }
   }
 }
 
-function resolveDroneToDroneSeparation(drones: DroneEntity[]): void {
+function resolveDroneToDroneSeparation(drones: DroneEntity[], maxAlt: number): void {
   for (let i = 0; i < drones.length; i++) {
     const a = drones[i];
     if (!a.alive) continue;
@@ -613,15 +733,19 @@ function resolveDroneToDroneSeparation(drones: DroneEntity[]): void {
       const minDist = a.stats.frameRadius + b.stats.frameRadius + 6;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
-      const dist = Math.hypot(dx, dy);
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dy, dz);
       if (dist < minDist) {
         const nx = dist > 0.001 ? dx / dist : 1;
         const ny = dist > 0.001 ? dy / dist : 0;
+        const nz = dist > 0.001 ? dz / dist : 0;
         const overlap = (minDist - dist) * 0.5;
         a.x -= nx * overlap;
         a.y -= ny * overlap;
+        a.z = clamp(a.z - nz * overlap, MIN_ALTITUDE, maxAlt);
         b.x += nx * overlap;
         b.y += ny * overlap;
+        b.z = clamp(b.z + nz * overlap, MIN_ALTITUDE, maxAlt);
       }
     }
   }
@@ -661,15 +785,21 @@ function fireWeapon(
     (isTacticalOd ? 0.45 : 1.0);
   const muzzleDist = stats.frameRadius + 9;
   const baseAngle = drone.angle + drone.aimJitterOffset;
+  const baseEl = drone.aimPitch;
   const shotDamage = isTacticalOd ? weapon.damage * 1.28 : weapon.damage;
 
   for (let p = 0; p < weapon.pellets; p++) {
-    const pelletSpread = (Math.random() - 0.5) * 2 * spreadRad;
-    const shotAngle = baseAngle + pelletSpread;
-    const dirX = Math.cos(shotAngle);
-    const dirY = Math.sin(shotAngle);
+    const pelletAz = (Math.random() - 0.5) * 2 * spreadRad;
+    const pelletEl = (Math.random() - 0.5) * 2 * spreadRad * 0.75;
+    const shotAngle = baseAngle + pelletAz;
+    const shotEl = clamp(baseEl + pelletEl, -0.95, 0.95);
+    const cosEl = Math.cos(shotEl);
+    const dirX = cosEl * Math.cos(shotAngle);
+    const dirY = cosEl * Math.sin(shotAngle);
+    const dirZ = Math.sin(shotEl);
     const sx = drone.x + dirX * muzzleDist;
     const sy = drone.y + dirY * muzzleDist;
+    const sz = Math.max(4, drone.z + dirZ * muzzleDist);
 
     const homingRate = (weapon.homingTurnRate ?? 0) * (1 + stats.homingBonus);
     const projRadius =
@@ -700,10 +830,13 @@ function fireWeapon(
       empHeatSpike: weapon.empHeatSpike ?? 0,
       x: sx,
       y: sy,
+      z: sz,
       prevX: sx,
       prevY: sy,
+      prevZ: sz,
       vx: dirX * weapon.projectileSpeed,
       vy: dirY * weapon.projectileSpeed,
+      vz: dirZ * weapon.projectileSpeed,
       damage: shotDamage,
       knockback: (weapon.recoilImpulse * 0.35) / weapon.pellets,
       radius: projRadius,
@@ -723,8 +856,10 @@ function fireWeapon(
   if (!isRecoilless) {
     const odRecoilScale = isTacticalOd ? 0.12 : 1.0;
     const recoilVel = (weapon.recoilImpulse / stats.totalMass) * odRecoilScale;
-    drone.vx -= Math.cos(drone.angle) * recoilVel;
-    drone.vy -= Math.sin(drone.angle) * recoilVel;
+    const cosBaseEl = Math.cos(baseEl);
+    drone.vx -= cosBaseEl * Math.cos(drone.angle) * recoilVel;
+    drone.vy -= cosBaseEl * Math.sin(drone.angle) * recoilVel;
+    drone.vz -= Math.sin(baseEl) * recoilVel * 0.75;
 
     const prevStability = drone.stability;
     const tuningNorm = drone.control.tuning / 100;
@@ -760,19 +895,21 @@ function fireWeapon(
       odRecoilScale;
 
     if (prevStability >= 55 && drone.stability < 55 && drone.team === 'player') {
-      addCallout(state, drone.x, drone.y - 24, '姿勢乱れ', '#f59e0b');
+      addCallout(state, drone.x, drone.y - 24, '姿勢乱れ', '#f59e0b', drone.z + 18);
     }
   }
 
+  const cosBaseEl = Math.cos(baseEl);
   spawnParticles(
     state,
-    drone.x + Math.cos(drone.angle) * muzzleDist,
-    drone.y + Math.sin(drone.angle) * muzzleDist,
+    drone.x + cosBaseEl * Math.cos(drone.angle) * muzzleDist,
+    drone.y + cosBaseEl * Math.sin(drone.angle) * muzzleDist,
     weapon.id === 'coilgun_35' ? 7 : 4,
     isTacticalOd ? '#67e8f9' : weapon.color,
     'spark',
     95,
     0.16,
+    Math.max(4, drone.z + Math.sin(baseEl) * muzzleDist),
   );
 }
 
@@ -797,8 +934,9 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   drone.targetId = target ? target.id : null;
 
   const distToTarget = target
-    ? Math.hypot(target.x - drone.x, target.y - drone.y)
+    ? Math.hypot(target.x - drone.x, target.y - drone.y, target.z - drone.z)
     : 380;
+  const maxAlt = getArenaMaxAltitude(state.mission.environment);
 
   const isPlayer = drone.team === 'player';
   const inp = state.playerInput;
@@ -818,8 +956,8 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
 
   if (!drone.overheated && drone.heat >= stats.heatCapacity) {
     drone.overheated = true;
-    addCallout(state, drone.x, drone.y - 26, '過熱制限', '#ef4444');
-    spawnParticles(state, drone.x, drone.y, 10, '#f97316', 'smoke', 55, 0.5);
+    addCallout(state, drone.x, drone.y - 26, '過熱制限', '#ef4444', drone.z + 18);
+    spawnParticles(state, drone.x, drone.y, 10, '#f97316', 'smoke', 55, 0.5, drone.z);
     if (isPlayer) {
       pushAudioEvent(state, { type: 'overheat' });
     }
@@ -829,14 +967,14 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   ) {
     drone.overheated = false;
     if (isPlayer) {
-      addCallout(state, drone.x, drone.y - 24, '冷却完了', '#34d399');
+      addCallout(state, drone.x, drone.y - 24, '冷却完了', '#34d399', drone.z + 18);
     }
   }
 
   if (!drone.lowPower && drone.power <= stats.maxPower * 0.08) {
     drone.lowPower = true;
     if (isPlayer) {
-      addCallout(state, drone.x, drone.y - 24, '電力低下', '#f59e0b');
+      addCallout(state, drone.x, drone.y - 24, '電力低下', '#f59e0b', drone.z + 18);
     }
   } else if (drone.lowPower && drone.power >= stats.maxPower * 0.22) {
     drone.lowPower = false;
@@ -844,14 +982,16 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
 
   let moveDirX = 0;
   let moveDirY = 0;
+  let moveDirZ = 0;
   let thrustInput = 0;
   let hasLos = false;
   let desiredOmega = 0;
 
   if (isPlayer) {
-    // プレイヤー完全手動操縦（スティック／WASD移動＋自由照準＋ソフトエイムアシスト）
+    // プレイヤー完全手動3D操縦（前後左右＋上昇下降＋ピッチ連動飛行＋3D自由照準）
     const inFwd = clamp(inp.moveForward, -1, 1);
     const inRight = clamp(inp.moveRight, -1, 1);
+    const inUp = clamp(inp.moveUp, -1, 1);
     let rawX = 0;
     let rawY = 0;
     if (inp.worldRelativeMove) {
@@ -865,48 +1005,84 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
       rawX = fX * inFwd + rX * inRight;
       rawY = fY * inFwd + rY * inRight;
     }
-    const rawMag = Math.hypot(rawX, rawY);
+    // FPV/TPSでは機首の仰角方向へ前進すると自然に上昇・降下し、E/Q・▲▼ボタンで独立垂直推力も出力
+    const pitchCoupleZ = inp.worldRelativeMove ? 0 : Math.sin(drone.aimPitch) * inFwd * 0.68;
+    const rawZ = clamp(inUp + pitchCoupleZ, -1, 1);
+
+    const rawMag = Math.hypot(rawX, rawY, rawZ);
     if (rawMag > 0.04) {
       moveDirX = rawX / rawMag;
       moveDirY = rawY / rawMag;
+      moveDirZ = rawZ / rawMag;
       thrustInput = Math.min(1, rawMag);
     } else if (isPlayerBoosting) {
-      // ニュートラル状態でブーストを押した場合は前方ダッシュ
-      moveDirX = Math.cos(drone.angle);
-      moveDirY = Math.sin(drone.angle);
+      // ニュートラル状態でブーストを押した場合は現在の3D照準方向へダッシュ
+      const cosEl = Math.cos(drone.aimPitch);
+      moveDirX = cosEl * Math.cos(drone.angle);
+      moveDirY = cosEl * Math.sin(drone.angle);
+      moveDirZ = Math.sin(drone.aimPitch);
       thrustInput = 1.0;
     }
 
-    // マウス／ドラッグの直接旋回＋キーボード連続旋回
+    // マウス／ドラッグの直接3D旋回・仰角＋キーボード連続旋回・仰角
     const turnSpeedRad = 2.6 + stats.controlSkillFactor * 0.85;
-    let manualTurn = inp.turnDeltaRad + clamp(inp.turnRate, -1, 1) * turnSpeedRad * dt;
+    const pitchSpeedRad = 1.9 + stats.controlSkillFactor * 0.5;
+    const manualTurn = inp.turnDeltaRad + clamp(inp.turnRate, -1, 1) * turnSpeedRad * dt;
+    const manualPitch = inp.pitchDeltaRad + clamp(inp.pitchRate, -1, 1) * pitchSpeedRad * dt;
     inp.turnDeltaRad = 0;
+    inp.pitchDeltaRad = 0;
     drone.desiredAngle = wrapAngle(drone.desiredAngle + manualTurn);
+    drone.desiredAimPitch = clamp(
+      drone.desiredAimPitch + manualPitch,
+      -MAX_AIM_PITCH,
+      MAX_AIM_PITCH,
+    );
 
-    // 視界内のロック目標に対するソフトエイムアシスト（任意ON/OFF可）
+    // 視界内のロック目標に対する3Dソフトエイムアシスト（任意ON/OFF可）
     if (target) {
-      hasLos = hasLineOfSight(drone.x, drone.y, target.x, target.y, state.mission.covers);
+      hasLos = hasLineOfSight(
+        drone.x,
+        drone.y,
+        target.x,
+        target.y,
+        state.mission.covers,
+        drone.z,
+        target.z,
+      );
       if (
         inp.aimAssist &&
         hasLos &&
         Math.abs(manualTurn) < 0.04 &&
-        Math.abs(inp.turnRate) < 0.1
+        Math.abs(manualPitch) < 0.04 &&
+        Math.abs(inp.turnRate) < 0.1 &&
+        Math.abs(inp.pitchRate) < 0.1
       ) {
-        const lead = computeLeadPoint(drone, target);
-        const leadAngle = Math.atan2(lead.y - drone.y, lead.x - drone.x);
+        const lead = computeLeadPoint(drone, target, maxAlt);
+        const leadDx = lead.x - drone.x;
+        const leadDy = lead.y - drone.y;
+        const leadDz = lead.z - drone.z;
+        const leadHoriz = Math.max(1, Math.hypot(leadDx, leadDy));
+        const leadAngle = Math.atan2(leadDy, leadDx);
+        const leadPitch = clamp(Math.atan2(leadDz, leadHoriz), -MAX_AIM_PITCH, MAX_AIM_PITCH);
         const diff = wrapAngle(leadAngle - drone.desiredAngle);
+        const elDiff = leadPitch - drone.desiredAimPitch;
         const assistCone = 0.24 + stats.aimAssistConeBonus;
-        if (Math.abs(diff) < assistCone) {
+        if (Math.abs(diff) < assistCone && Math.abs(elDiff) < assistCone * 1.15) {
           drone.desiredAngle = wrapAngle(drone.desiredAngle + diff * Math.min(1, 3.8 * dt));
+          drone.desiredAimPitch = clamp(
+            drone.desiredAimPitch + elDiff * Math.min(1, 3.6 * dt),
+            -MAX_AIM_PITCH,
+            MAX_AIM_PITCH,
+          );
         }
       }
     }
   } else if (target) {
     const dx = target.x - drone.x;
     const dy = target.y - drone.y;
-    const dist = Math.max(1, Math.hypot(dx, dy));
-    const dirX = dx / dist;
-    const dirY = dy / dist;
+    const horizDist = Math.max(1, Math.hypot(dx, dy));
+    const dirX = dx / horizDist;
+    const dirY = dy / horizDist;
     const perpX = -dirY * drone.strafeSign;
     const perpY = dirX * drone.strafeSign;
 
@@ -916,17 +1092,59 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
       target.x,
       target.y,
       state.mission.covers,
+      drone.z,
+      target.z,
     );
     hasLos = blockingCover === null;
     const desiredDist = determineDesiredDistance(drone, state);
-    const distErr = dist - desiredDist;
+    const distErr = horizDist - desiredDist;
 
     let radialWeight = clamp(distErr / 130, -1, 1);
     let strafeWeight = drone.role === 'heavy_gunner' ? 0.32 : 0.62;
     let flankX = perpX;
     let flankY = perpY;
 
+    // 敵AIの立体高度制御：ロール別巡航高度＋プレイヤー高度追従＋遮蔽物飛び越し
+    const env = state.mission.environment;
+    const roleBaseZ =
+      env === 'urban'
+        ? drone.role === 'ace_duelist'
+          ? 145
+          : drone.role === 'heavy_gunner'
+            ? 105
+            : drone.role === 'scout'
+              ? 68
+              : 52
+        : env === 'orbital'
+          ? drone.role === 'ace_duelist'
+            ? 165
+            : drone.role === 'heavy_gunner'
+              ? 115
+              : drone.role === 'scout'
+                ? 75
+                : 90
+          : drone.role === 'ace_duelist'
+            ? 95
+            : drone.role === 'heavy_gunner'
+              ? 78
+              : drone.role === 'scout'
+                ? 42
+                : 48;
+    const phaseSeed = (drone.id.charCodeAt(drone.id.length - 1) || 1) * 1.7;
+    const verticalWeave = Math.sin(state.elapsed * 0.85 + phaseSeed) * 24;
+    let desiredZ = clamp(
+      roleBaseZ * 0.55 + target.z * 0.45 + verticalWeave,
+      MIN_ALTITUDE + 10,
+      maxAlt - 18,
+    );
+
     if (blockingCover) {
+      const coverOverZ = getCoverTopZ(blockingCover) + 28;
+      if (coverOverZ < maxAlt - 14 && drone.role !== 'rifleman') {
+        // 高機動・高高度機はビル上空へ上昇して射線を通す
+        desiredZ = Math.max(desiredZ, coverOverZ);
+      }
+
       const leftX = blockingCover.x - drone.stats.frameRadius - 26;
       const rightX = blockingCover.x + blockingCover.w + drone.stats.frameRadius + 26;
       const midY = blockingCover.y + blockingCover.h * 0.5;
@@ -952,27 +1170,38 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
 
     moveDirX = dirX * radialWeight + flankX * strafeWeight;
     moveDirY = dirY * radialWeight + flankY * strafeWeight;
+    moveDirZ = clamp((desiredZ - drone.z) / 55, -0.95, 0.95);
 
-    const lead = computeLeadPoint(drone, target);
-    drone.desiredAngle = Math.atan2(lead.y - drone.y, lead.x - drone.x);
+    const lead = computeLeadPoint(drone, target, maxAlt);
+    const leadDx = lead.x - drone.x;
+    const leadDy = lead.y - drone.y;
+    const leadDz = lead.z - drone.z;
+    drone.desiredAngle = Math.atan2(leadDy, leadDx);
+    drone.desiredAimPitch = clamp(
+      Math.atan2(leadDz, Math.max(1, Math.hypot(leadDx, leadDy))),
+      -MAX_AIM_PITCH,
+      MAX_AIM_PITCH,
+    );
 
     const relVx = target.vx - drone.vx;
     const relVy = target.vy - drone.vy;
     const targetAngVel = clamp(
-      (dx * relVy - dy * relVx) / (dist * dist),
+      (dx * relVy - dy * relVx) / (horizDist * horizDist),
       -3.0,
       3.0,
     );
     desiredOmega = targetAngVel * (0.4 + stats.controlSkillFactor * 0.55);
 
-    const avoid = computeAvoidanceForce(drone, state.mission.covers);
+    const avoid = computeAvoidanceForce(drone, state.mission.covers, maxAlt);
     moveDirX += avoid.ax * 1.45;
     moveDirY += avoid.ay * 1.45;
+    moveDirZ += avoid.az * 1.25;
 
-    const moveMag = Math.hypot(moveDirX, moveDirY);
+    const moveMag = Math.hypot(moveDirX, moveDirY, moveDirZ);
     if (moveMag > 0.001) {
       moveDirX /= moveMag;
       moveDirY /= moveMag;
+      moveDirZ /= moveMag;
       thrustInput = moveMag > 0.05 ? clamp(moveMag, 0.35, 1) : 0;
     }
   }
@@ -994,12 +1223,15 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
 
   drone.vx += moveDirX * effectiveThrust * thrustInput * dt;
   drone.vy += moveDirY * effectiveThrust * thrustInput * dt;
+  drone.vz += moveDirZ * effectiveThrust * 0.95 * thrustInput * dt;
 
   // 低軌道ステージでは慣性ドリフトが強め・減衰が控えめになる
   const linearDrag = state.mission.linearDrag ?? 1.65;
   const angDampMult = state.mission.angularDampingMult ?? 1.0;
-  drone.vx *= Math.exp(-linearDrag * dt);
-  drone.vy *= Math.exp(-linearDrag * dt);
+  const dragFactor = Math.exp(-linearDrag * dt);
+  drone.vx *= dragFactor;
+  drone.vy *= dragFactor;
+  drone.vz *= dragFactor;
 
   const maxSpeed =
     stats.maxSpeed *
@@ -1008,15 +1240,17 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
     overheatMult *
     lowPowerMult *
     (state.mission.environment === 'orbital' ? 1.14 : 1.0);
-  const speed = Math.hypot(drone.vx, drone.vy);
+  const speed = Math.hypot(drone.vx, drone.vy, drone.vz);
   if (speed > maxSpeed && speed > 0.001) {
     const scale = maxSpeed / speed;
     drone.vx *= scale;
     drone.vy *= scale;
+    drone.vz *= scale;
   }
 
   drone.x += drone.vx * dt;
   drone.y += drone.vy * dt;
+  drone.z += drone.vz * dt;
   resolveDroneCollisions(state, drone);
 
   const angleError = wrapAngle(drone.desiredAngle - drone.angle);
@@ -1042,6 +1276,15 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   drone.omega += (controlEffort * effectiveTurnAccel * (isPlayer ? 1.35 : 1.0) + jitterNoise) * dt;
   drone.omega *= Math.exp(-(isPlayer ? 1.25 : 0.8) * stats.dampingFactor * angDampMult * dt);
   drone.angle = wrapAngle(drone.angle + drone.omega * dt);
+
+  // 3D照準仰角の追従（プレイヤーはダイレクト追従、敵AIは滑らか追従）
+  const aimPitchBlend = 1 - Math.exp(-(isPlayer ? 22 : 10) * dt);
+  drone.aimPitch = clamp(
+    drone.aimPitch + (drone.desiredAimPitch - drone.aimPitch) * aimPitchBlend,
+    -MAX_AIM_PITCH,
+    MAX_AIM_PITCH,
+  );
+  const pitchError = drone.desiredAimPitch - drone.aimPitch;
 
   // 3D姿勢（移動傾き＋反動ピッチ／被弾ロールのPD復帰）
   const fwdX = Math.cos(drone.angle);
@@ -1101,10 +1344,10 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   );
 
   if (mode === 'cooling' && Math.random() < 0.4) {
-    spawnParticles(state, drone.x, drone.y, 1, '#93c5fd', 'vent', 44, 0.35);
+    spawnParticles(state, drone.x, drone.y, 1, '#93c5fd', 'vent', 44, 0.35, drone.z);
   }
   if (drone.overheated && Math.random() < 0.28) {
-    spawnParticles(state, drone.x, drone.y, 1, '#f97316', 'smoke', 32, 0.45);
+    spawnParticles(state, drone.x, drone.y, 1, '#f97316', 'smoke', 32, 0.45, drone.z);
   }
   if (
     (drone.thrustIntensity > 0.45 || isPlayerBoosting) &&
@@ -1112,6 +1355,7 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   ) {
     const tailX = drone.x - fwdX * (stats.frameRadius + 4);
     const tailY = drone.y - fwdY * (stats.frameRadius + 4);
+    const tailZ = Math.max(4, drone.z - Math.sin(drone.aimPitch) * (stats.frameRadius * 0.5));
     const trailColor = isPlayerBoosting
       ? '#f59e0b'
       : isTacticalOd
@@ -1119,7 +1363,7 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
         : isPlayer
           ? '#38bdf8'
           : '#fb7185';
-    spawnParticles(state, tailX, tailY, 1, trailColor, 'trail', isPlayerBoosting ? 36 : 18, 0.3);
+    spawnParticles(state, tailX, tailY, 1, trailColor, 'trail', isPlayerBoosting ? 36 : 18, 0.3, tailZ);
   }
 
   drone.stabilitySum += drone.stability;
@@ -1136,7 +1380,8 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
     drone.fireCooldown <= 0 &&
     hasLos &&
     distToTarget <= drone.weapon.maxRange * 1.04 &&
-    Math.abs(angleError) < 0.14
+    Math.abs(angleError) < 0.14 &&
+    Math.abs(pitchError) < 0.16
   ) {
     fireWeapon(state, drone, mode, target);
   }
@@ -1151,7 +1396,7 @@ function findHomingTarget(state: BattleState, proj: BattleState['projectiles'][n
   let bestDist = Infinity;
   for (const d of state.drones) {
     if (!d.alive || d.team === proj.team) continue;
-    const dist = Math.hypot(d.x - proj.x, d.y - proj.y);
+    const dist = Math.hypot(d.x - proj.x, d.y - proj.y, d.z - proj.z);
     if (dist < bestDist) {
       bestDist = dist;
       best = d;
@@ -1176,12 +1421,14 @@ function applyDamageToDrone(
   hitDrone.hp = Math.max(0, hitDrone.hp - mitigatedDamage);
   hitDrone.hitFlash = isDirectHit ? 0.12 : 0.08;
 
-  const pSpeed = Math.max(1, Math.hypot(proj.vx, proj.vy));
+  const pSpeed = Math.max(1, Math.hypot(proj.vx, proj.vy, proj.vz));
   const pnx = proj.vx / pSpeed;
   const pny = proj.vy / pSpeed;
+  const pnz = proj.vz / pSpeed;
   const impulse = (proj.knockback * damageScale) / hitDrone.stats.totalMass;
   hitDrone.vx += pnx * impulse;
   hitDrone.vy += pny * impulse;
+  hitDrone.vz += pnz * impulse * 0.75;
 
   const hitStabDrop =
     proj.damage * damageScale * 0.16 * (1 - hitDrone.stats.recoilMitigation * 0.45);
@@ -1200,7 +1447,7 @@ function applyDamageToDrone(
       hitDrone.stats.heatCapacity * 1.15,
     );
     if (isDirectHit) {
-      addCallout(state, hitDrone.x, hitDrone.y - 30, 'EMP妨害', '#c084fc');
+      addCallout(state, hitDrone.x, hitDrone.y - 30, 'EMP妨害', '#c084fc', hitDrone.z + 18);
     }
   }
 
@@ -1233,6 +1480,7 @@ function applyDamageToDrone(
         : state.overdriveActiveTimer > 0
           ? '#67e8f9'
           : '#fde68a',
+      hitDrone.z + 14,
     );
     if (state.overdriveActiveTimer <= 0) {
       state.overdriveGauge = clamp(
@@ -1260,12 +1508,12 @@ function applyDamageToDrone(
 
   if (hitDrone.hp <= 0) {
     hitDrone.alive = false;
-    spawnParticles(state, hitDrone.x, hitDrone.y, 1, '#f59e0b', 'ring', 0, 0.46);
-    spawnParticles(state, hitDrone.x, hitDrone.y, 1, '#38bdf8', 'ring', 0, 0.32);
-    spawnParticles(state, hitDrone.x, hitDrone.y, 14, '#cbd5e1', 'debris', 165, 0.72);
-    spawnParticles(state, hitDrone.x, hitDrone.y, 18, '#f59e0b', 'spark', 155, 0.52);
-    spawnParticles(state, hitDrone.x, hitDrone.y, 10, '#64748b', 'smoke', 72, 0.75);
-    addCallout(state, hitDrone.x, hitDrone.y - 24, `${hitDrone.callsign} 撃破`, '#34d399');
+    spawnParticles(state, hitDrone.x, hitDrone.y, 1, '#f59e0b', 'ring', 0, 0.46, hitDrone.z);
+    spawnParticles(state, hitDrone.x, hitDrone.y, 1, '#38bdf8', 'ring', 0, 0.32, hitDrone.z);
+    spawnParticles(state, hitDrone.x, hitDrone.y, 14, '#cbd5e1', 'debris', 165, 0.72, hitDrone.z);
+    spawnParticles(state, hitDrone.x, hitDrone.y, 18, '#f59e0b', 'spark', 155, 0.52, hitDrone.z);
+    spawnParticles(state, hitDrone.x, hitDrone.y, 10, '#64748b', 'smoke', 72, 0.75, hitDrone.z);
+    addCallout(state, hitDrone.x, hitDrone.y - 24, `${hitDrone.callsign} 撃破`, '#34d399', hitDrone.z + 20);
     pushAudioEvent(state, { type: 'kill', isPlayer: hitDrone.team === 'player' });
     if (hitDrone.team === 'enemy') {
       state.slowMoTimer = 0.26;
@@ -1286,12 +1534,12 @@ function triggerSplashExplosion(
   const splashR = proj.splashRadius ?? 0;
   if (splashR <= 0) return;
 
-  spawnParticles(state, proj.x, proj.y, 1, proj.color, 'ring', 0, 0.34);
-  spawnParticles(state, proj.x, proj.y, 8, proj.color, 'spark', 120, 0.28);
+  spawnParticles(state, proj.x, proj.y, 1, proj.color, 'ring', 0, 0.34, proj.z);
+  spawnParticles(state, proj.x, proj.y, 8, proj.color, 'spark', 120, 0.28, proj.z);
 
   for (const drone of state.drones) {
     if (!drone.alive || drone.team === proj.team || drone.id === excludeDroneId) continue;
-    const dist = Math.hypot(drone.x - proj.x, drone.y - proj.y);
+    const dist = Math.hypot(drone.x - proj.x, drone.y - proj.y, drone.z - proj.z);
     const effectiveR = splashR + drone.stats.frameRadius;
     if (dist <= effectiveR) {
       const falloff = clamp(1 - (dist / effectiveR) * 0.62, 0.36, 0.85);
@@ -1302,36 +1550,67 @@ function triggerSplashExplosion(
 
 function updateProjectiles(state: BattleState, dt: number): void {
   const remaining: typeof state.projectiles = [];
+  const maxAlt = getArenaMaxAltitude(state.mission.environment);
 
   for (const proj of state.projectiles) {
-    // 誘導弾・ロケット・徘徊子機・滑空弾の旋回誘導
+    // 誘導弾・ロケット・徘徊子機・滑空弾の3D球面線形補間（Slerp）誘導
     if (proj.homingTurnRate && proj.homingTurnRate > 0) {
       const target = findHomingTarget(state, proj);
       if (target) {
-        const curAngle = Math.atan2(proj.vy, proj.vx);
-        const wantAngle = Math.atan2(target.y - proj.y, target.x - proj.x);
-        const diff = wrapAngle(wantAngle - curAngle);
-        const maxTurn = proj.homingTurnRate * dt;
-        const nextAngle = curAngle + clamp(diff, -maxTurn, maxTurn);
-        const spd = Math.hypot(proj.vx, proj.vy);
-        proj.vx = Math.cos(nextAngle) * spd;
-        proj.vy = Math.sin(nextAngle) * spd;
+        const spd = Math.max(1, Math.hypot(proj.vx, proj.vy, proj.vz));
+        const cx = proj.vx / spd;
+        const cy = proj.vy / spd;
+        const cz = proj.vz / spd;
+        const tdx = target.x - proj.x;
+        const tdy = target.y - proj.y;
+        const tdz = target.z - proj.z;
+        const tLen = Math.max(1e-5, Math.hypot(tdx, tdy, tdz));
+        const tx = tdx / tLen;
+        const ty = tdy / tLen;
+        const tz = tdz / tLen;
+        const dot = clamp(cx * tx + cy * ty + cz * tz, -1, 1);
+        const theta = Math.acos(dot);
+        if (theta > 1e-4) {
+          const maxTurn = Math.min(theta, proj.homingTurnRate * dt);
+          const frac = maxTurn / theta;
+          const sinTheta = Math.sin(theta);
+          let nx: number;
+          let ny: number;
+          let nz: number;
+          if (sinTheta > 1e-4) {
+            const w0 = Math.sin((1 - frac) * theta) / sinTheta;
+            const w1 = Math.sin(frac * theta) / sinTheta;
+            nx = cx * w0 + tx * w1;
+            ny = cy * w0 + ty * w1;
+            nz = cz * w0 + tz * w1;
+          } else {
+            nx = tx;
+            ny = ty;
+            nz = tz;
+          }
+          const nLen = Math.max(1e-5, Math.hypot(nx, ny, nz));
+          proj.vx = (nx / nLen) * spd;
+          proj.vy = (ny / nLen) * spd;
+          proj.vz = (nz / nLen) * spd;
+        }
       }
       if (proj.kind === 'missile' || proj.kind === 'rocket') {
         if (Math.random() < 0.45) {
-          spawnParticles(state, proj.x, proj.y, 1, '#94a3b8', 'smoke', 16, 0.25);
+          spawnParticles(state, proj.x, proj.y, 1, '#94a3b8', 'smoke', 16, 0.25, proj.z);
         }
       } else if (proj.kind === 'loitering') {
         if (Math.random() < 0.32) {
-          spawnParticles(state, proj.x, proj.y, 1, proj.color, 'trail', 12, 0.22);
+          spawnParticles(state, proj.x, proj.y, 1, proj.color, 'trail', 12, 0.22, proj.z);
         }
       }
     }
 
     proj.prevX = proj.x;
     proj.prevY = proj.y;
+    proj.prevZ = proj.z;
     proj.x += proj.vx * dt;
     proj.y += proj.vy * dt;
+    proj.z += proj.vz * dt;
     proj.life += dt;
 
     if (
@@ -1339,9 +1618,21 @@ function updateProjectiles(state: BattleState, dt: number): void {
       proj.x < 0 ||
       proj.x > ARENA_WIDTH ||
       proj.y < 0 ||
-      proj.y > ARENA_HEIGHT
+      proj.y > ARENA_HEIGHT ||
+      proj.z < 0 ||
+      proj.z > maxAlt + 90
     ) {
-      if (proj.life >= proj.maxLife && proj.kind === 'explosive' && (proj.splashRadius ?? 0) > 0) {
+      if (proj.z < 0) {
+        proj.z = 2;
+        spawnParticles(state, proj.x, proj.y, 4, '#94a3b8', 'spark', 65, 0.16, 2);
+        if ((proj.splashRadius ?? 0) > 0) {
+          triggerSplashExplosion(state, proj, null);
+        }
+      } else if (
+        proj.life >= proj.maxLife &&
+        proj.kind === 'explosive' &&
+        (proj.splashRadius ?? 0) > 0
+      ) {
         triggerSplashExplosion(state, proj, null);
       }
       continue;
@@ -1349,9 +1640,19 @@ function updateProjectiles(state: BattleState, dt: number): void {
 
     let hitCover = false;
     for (const cover of state.mission.covers) {
-      if (segmentIntersectsRect(proj.prevX, proj.prevY, proj.x, proj.y, cover)) {
+      if (
+        segmentIntersectsBox3D(
+          proj.prevX,
+          proj.prevY,
+          proj.prevZ,
+          proj.x,
+          proj.y,
+          proj.z,
+          cover,
+        )
+      ) {
         hitCover = true;
-        spawnParticles(state, proj.x, proj.y, 4, '#94a3b8', 'spark', 75, 0.18);
+        spawnParticles(state, proj.x, proj.y, 4, '#94a3b8', 'spark', 75, 0.18, proj.z);
         if ((proj.splashRadius ?? 0) > 0) {
           triggerSplashExplosion(state, proj, null);
         }
@@ -1365,7 +1666,17 @@ function updateProjectiles(state: BattleState, dt: number): void {
       if (!drone.alive || drone.team === proj.team) continue;
       const hitRadius = drone.stats.frameRadius + proj.radius;
       if (
-        segmentPointDistSq(proj.prevX, proj.prevY, proj.x, proj.y, drone.x, drone.y) <=
+        segmentPointDistSq3D(
+          proj.prevX,
+          proj.prevY,
+          proj.prevZ,
+          proj.x,
+          proj.y,
+          proj.z,
+          drone.x,
+          drone.y,
+          drone.z,
+        ) <=
         hitRadius * hitRadius
       ) {
         hitDrone = drone;
@@ -1373,12 +1684,15 @@ function updateProjectiles(state: BattleState, dt: number): void {
       }
     }
 
-    // 30mm空中炸裂砲の近接信管チェック
+    // 30mm空中炸裂砲の3D近接信管チェック
     if (!hitDrone && proj.weaponId === 'airburst_30' && (proj.splashRadius ?? 0) > 0) {
       const proxR = (proj.splashRadius ?? 58) * 0.44;
       for (const drone of state.drones) {
         if (!drone.alive || drone.team === proj.team) continue;
-        if (Math.hypot(drone.x - proj.x, drone.y - proj.y) <= proxR + drone.stats.frameRadius) {
+        if (
+          Math.hypot(drone.x - proj.x, drone.y - proj.y, drone.z - proj.z) <=
+          proxR + drone.stats.frameRadius
+        ) {
           triggerSplashExplosion(state, proj, null);
           hitCover = true;
           break;
@@ -1388,9 +1702,9 @@ function updateProjectiles(state: BattleState, dt: number): void {
     }
 
     if (hitDrone) {
-      spawnParticles(state, proj.x, proj.y, 7, proj.color, 'spark', 115, 0.22);
+      spawnParticles(state, proj.x, proj.y, 7, proj.color, 'spark', 115, 0.22, proj.z);
       if (proj.kind === 'emp') {
-        spawnParticles(state, proj.x, proj.y, 1, '#c084fc', 'ring', 0, 0.3);
+        spawnParticles(state, proj.x, proj.y, 1, '#c084fc', 'ring', 0, 0.3, proj.z);
       }
       applyDamageToDrone(state, proj, hitDrone, 1.0, true);
       if ((proj.splashRadius ?? 0) > 0) {
@@ -1407,13 +1721,16 @@ function updateProjectiles(state: BattleState, dt: number): void {
 
 function updateEffects(state: BattleState, dt: number): void {
   const nextParticles: typeof state.particles = [];
+  const damp = Math.exp(-3.2 * dt);
   for (const p of state.particles) {
     p.life -= dt;
     if (p.life <= 0) continue;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.vx *= Math.exp(-3.2 * dt);
-    p.vy *= Math.exp(-3.2 * dt);
+    p.z = Math.max(1, p.z + p.vz * dt);
+    p.vx *= damp;
+    p.vy *= damp;
+    p.vz *= damp;
     nextParticles.push(p);
   }
   state.particles = nextParticles;
@@ -1422,7 +1739,7 @@ function updateEffects(state: BattleState, dt: number): void {
   for (const c of state.callouts) {
     c.life -= dt;
     if (c.life <= 0) continue;
-    c.y += c.vy * dt;
+    c.z += 14 * dt;
     nextCallouts.push(c);
   }
   state.callouts = nextCallouts;
@@ -1562,7 +1879,14 @@ function advanceEndlessWave(state: BattleState, player: DroneEntity, dt: number)
     player.power = Math.min(player.stats.maxPower, player.power + player.stats.maxPower * 0.45);
     player.lowPower = false;
     player.stability = 100;
-    addCallout(state, player.x, player.y - 30, `WAVE ${state.wave} 突破! 機体回復`, '#34d399');
+    addCallout(
+      state,
+      player.x,
+      player.y - 30,
+      `WAVE ${state.wave} 突破! 機体回復`,
+      '#34d399',
+      player.z + 20,
+    );
     return;
   }
 
@@ -1574,6 +1898,7 @@ function advanceEndlessWave(state: BattleState, player: DroneEntity, dt: number)
     state.manualFocusTimer = 0;
 
     const nextSpecs = generateEndlessWaveEnemies(state.wave);
+    const defaultAlt = getDefaultSpawnAltitude(state.mission.environment);
     state.drones = [player];
     nextSpecs.forEach((spec, idx) => {
       state.drones.push(
@@ -1588,13 +1913,14 @@ function advanceEndlessWave(state: BattleState, player: DroneEntity, dt: number)
           control: spec.control,
           x: spec.x,
           y: spec.y,
+          z: spec.z ?? defaultAlt + (idx % 3) * 28,
           angle: Math.PI / 2,
           hpScale: spec.hpScale,
           fireIntervalScale: spec.fireIntervalScale,
         }),
       );
     });
-    addCallout(state, ARENA_WIDTH * 0.5, 90, `WAVE ${state.wave} 開始`, '#22d3ee');
+    addCallout(state, ARENA_WIDTH * 0.5, 90, `WAVE ${state.wave} 開始`, '#22d3ee', defaultAlt + 35);
   }
 }
 
@@ -1629,7 +1955,7 @@ export function stepBattle(state: BattleState, dt: number): void {
     const odMult = playerRef?.stats.overdriveChargeMult ?? 1;
     const boostBonus = playerRef && playerRef.boostIntensity > 0.5 ? 4.2 : 0;
     const speedBonus =
-      playerRef && Math.hypot(playerRef.vx, playerRef.vy) > playerRef.stats.maxSpeed * 0.55
+      playerRef && Math.hypot(playerRef.vx, playerRef.vy, playerRef.vz) > playerRef.stats.maxSpeed * 0.55
         ? 1.8
         : 0;
     state.overdriveGauge = clamp(
@@ -1642,7 +1968,7 @@ export function stepBattle(state: BattleState, dt: number): void {
   for (const drone of state.drones) {
     updateDrone(state, drone, simDt);
   }
-  resolveDroneToDroneSeparation(state.drones);
+  resolveDroneToDroneSeparation(state.drones, getArenaMaxAltitude(state.mission.environment));
   updateProjectiles(state, simDt);
   updateEffects(state, simDt);
 
@@ -1700,7 +2026,8 @@ export function extractTelemetry(state: BattleState): BattleTelemetry {
     overdriveRemaining: state.overdriveActiveTimer,
     playerBoosting: player.boostIntensity > 0.2,
     playerCooling: state.playerInput.cooling,
-    playerSpeed: Math.hypot(player.vx, player.vy),
+    playerSpeed: Math.hypot(player.vx, player.vy, player.vz),
+    playerAltitudeM: player.z * 0.1,
     aimAssist: state.playerInput.aimAssist,
   };
 }
@@ -1716,9 +2043,17 @@ export function cycleLockedEnemy(state: BattleState): boolean {
   const next = enemies[(idx + 1) % enemies.length];
   state.manualFocusId = next.id;
   state.manualFocusTimer = 14.0;
-  // ターゲット切替時に穏やかに目標方向へ向くアシスト（手動でいつでも上書き可）
-  player.desiredAngle = Math.atan2(next.y - player.y, next.x - player.x);
-  addCallout(state, next.x, next.y - 24, `LOCK ${next.callsign}`, '#22d3ee');
+  // ターゲット切替時に穏やかに3D目標方向（方位＋仰角）へ向くアシスト（手動でいつでも上書き可）
+  const dx = next.x - player.x;
+  const dy = next.y - player.y;
+  const dz = next.z - player.z;
+  player.desiredAngle = Math.atan2(dy, dx);
+  player.desiredAimPitch = clamp(
+    Math.atan2(dz, Math.max(1, Math.hypot(dx, dy))),
+    -MAX_AIM_PITCH,
+    MAX_AIM_PITCH,
+  );
+  addCallout(state, next.x, next.y - 24, `LOCK ${next.callsign}`, '#22d3ee', next.z + 20);
   pushAudioEvent(state, { type: 'lock' });
   return true;
 }
@@ -1742,7 +2077,7 @@ export function trySelectEnemyAtPoint(
   if (!picked) return false;
   state.manualFocusId = picked.id;
   state.manualFocusTimer = 6.0;
-  addCallout(state, picked.x, picked.y - 24, `手動ロック ${picked.callsign}`, '#22d3ee');
+  addCallout(state, picked.x, picked.y - 24, `手動ロック ${picked.callsign}`, '#22d3ee', picked.z + 20);
   pushAudioEvent(state, { type: 'lock' });
   return true;
 }
@@ -1758,7 +2093,7 @@ export function trySelectEnemyById(
   if (!picked) return false;
   state.manualFocusId = picked.id;
   state.manualFocusTimer = 6.0;
-  addCallout(state, picked.x, picked.y - 24, `手動ロック ${picked.callsign}`, '#22d3ee');
+  addCallout(state, picked.x, picked.y - 24, `手動ロック ${picked.callsign}`, '#22d3ee', picked.z + 20);
   pushAudioEvent(state, { type: 'lock' });
   return true;
 }

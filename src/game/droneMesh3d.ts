@@ -23,6 +23,7 @@ export interface DroneMeshRig {
 
 export interface DroneVisualUpdate {
   worldX: number;
+  worldY?: number;
   worldZ: number;
   angle: number;
   pitch: number;
@@ -1093,9 +1094,15 @@ export function updateDroneRigVisuals(
   const stabilityPenalty = Math.max(0, 1 - v.stability / 100);
   const hoverBob = Math.sin(v.elapsed * 4.5 + v.worldX * 0.2) * 0.09;
   const jitter = stabilityPenalty * Math.sin(v.elapsed * 32) * 0.07;
-  rig.bodyGroup.position.y = rig.baseHoverY + hoverBob + jitter;
+  const altY = v.worldY ?? rig.baseHoverY;
+  rig.bodyGroup.position.y = altY + hoverBob + jitter;
   rig.bodyGroup.rotation.z = v.pitch;
   rig.bodyGroup.rotation.x = v.roll;
+
+  // 高度に応じて接地影のサイズと濃さを自然に減衰
+  const altFade = Math.max(0.16, 1 - Math.max(0, altY - 2.0) * 0.032);
+  rig.shadowDisc.scale.setScalar(0.55 + altFade * 0.45);
+  (rig.shadowDisc.material as THREE.MeshBasicMaterial).opacity = 0.45 * altFade;
 
   // ローター＆フライホイール＆CMG高速回転
   const rotorSpeed = 16 + v.thrustIntensity * 18 + (v.boostIntensity ?? 0) * 16;
