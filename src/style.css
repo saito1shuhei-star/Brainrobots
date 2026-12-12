@@ -27,7 +27,9 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
     'Segoe UI', sans-serif;
   overscroll-behavior: none;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
 }
 
 #app {
@@ -37,6 +39,7 @@ body {
 
 .app-shell {
   width: 100%;
+  min-width: 600px;
   height: 100dvh;
   padding:
     env(safe-area-inset-top, 0px)
@@ -985,62 +988,5 @@ body {
   .split-layout {
     padding: 6px;
     gap: 6px;
-  }
-}
-
-/* ===================================================
-   縦持ち案内オーバーレイ（厳密に幅＜高さのポートレート時のみ）
-   =================================================== */
-.portrait-guard {
-  display: none;
-}
-
-.portrait-card {
-  max-width: 320px;
-  text-align: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 24px 20px;
-  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
-}
-
-.portrait-icon {
-  width: 68px;
-  height: 68px;
-  color: var(--muted);
-  margin-bottom: 10px;
-}
-
-.portrait-card h2 {
-  margin: 0 0 8px;
-  font-size: 17px;
-  color: var(--cyan);
-}
-
-.portrait-card p {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-
-@media (max-aspect-ratio: 999/1000) {
-  .app-shell {
-    visibility: hidden;
-  }
-  .portrait-guard {
-    display: flex;
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    background: #070b10;
-    align-items: center;
-    justify-content: center;
-    padding:
-      calc(20px + env(safe-area-inset-top, 0px))
-      calc(20px + env(safe-area-inset-right, 0px))
-      calc(20px + env(safe-area-inset-bottom, 0px))
-      calc(20px + env(safe-area-inset-left, 0px));
   }
 }

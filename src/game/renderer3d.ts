@@ -22,12 +22,12 @@ export function computeOverviewCameraDistance(
   const halfW = ARENA_WIDTH * WORLD_SCALE * 0.5 + 2.2;
   const halfD = ARENA_HEIGHT * WORLD_SCALE * 0.5 + 2.0;
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
-  const tanHalfH = tanHalfV * Math.max(0.6, aspect);
+  const tanHalfH = tanHalfV * Math.max(0.4, aspect);
   const cosP = Math.cos(polarRad);
   const sinP = Math.sin(polarRad);
   const distV = halfD * (sinP / tanHalfV + cosP) * 0.96;
   const distH = (halfW / tanHalfH + halfD * cosP) * 0.96;
-  return clamp(Math.max(distV, distH), 56, 112);
+  return clamp(Math.max(distV, distH), 56, 145);
 }
 
 export function computePreviewCameraDistance(
@@ -36,8 +36,8 @@ export function computePreviewCameraDistance(
 ): number {
   const fitRadius = 3.35;
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
-  const tanHalfH = tanHalfV * Math.max(0.6, aspect);
-  return clamp(Math.max(fitRadius / tanHalfV, fitRadius / tanHalfH) * 0.88, 6.6, 13.0);
+  const tanHalfH = tanHalfV * Math.max(0.4, aspect);
+  return clamp(Math.max(fitRadius / tanHalfV, fitRadius / tanHalfH) * 0.88, 6.6, 15.5);
 }
 
 export function computeDryFireCameraScale(aspect: number): number {
