@@ -166,6 +166,27 @@ export interface TacticalOrders {
   powerMode: PowerMode;
 }
 
+export interface PlayerControlInput {
+  /** 前後移動 (-1..+1) */
+  moveForward: number;
+  /** 左右ストレイフ (-1..+1) */
+  moveRight: number;
+  /** 俯瞰カメラ時のワールド基準移動 */
+  worldRelativeMove: boolean;
+  /** キーボード等による連続旋回 (-1: 左, +1: 右) */
+  turnRate: number;
+  /** マウス／タッチ右ドラッグによる直接旋回角 (rad) */
+  turnDeltaRad: number;
+  /** 射撃トリガー（押しっぱなし連射） */
+  firing: boolean;
+  /** ブーストスラスター回避 */
+  boosting: boolean;
+  /** 強制冷却モード */
+  cooling: boolean;
+  /** ソフトエイムアシスト */
+  aimAssist: boolean;
+}
+
 export type Team = 'player' | 'enemy';
 export type EnemyRole = 'scout' | 'rifleman' | 'heavy_gunner' | 'ace_duelist';
 
@@ -205,6 +226,7 @@ export interface DroneEntity {
   hitFlash: number;
   muzzleFlash: number;
   thrustIntensity: number;
+  boostIntensity: number;
   rcsLeftPulse: number;
   rcsRightPulse: number;
   strafeSign: number;
@@ -274,6 +296,7 @@ export interface CoverRect {
   y: number;
   w: number;
   h: number;
+  height?: number;
   label: string;
 }
 
@@ -340,6 +363,10 @@ export interface BattleTelemetry {
   overdriveGauge: number;
   overdriveActive: boolean;
   overdriveRemaining: number;
+  playerBoosting: boolean;
+  playerCooling: boolean;
+  playerSpeed: number;
+  aimAssist: boolean;
 }
 
 export type BattlePhase = 'ready' | 'running' | 'won' | 'lost';
@@ -375,6 +402,7 @@ export interface BattleState {
   callouts: FloatingCallout[];
   audioEvents: BattleAudioEvent[];
   orders: TacticalOrders;
+  playerInput: PlayerControlInput;
   manualFocusId: string | null;
   manualFocusTimer: number;
   overdriveGauge: number;

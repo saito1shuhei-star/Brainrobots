@@ -16,6 +16,7 @@ import { SoundEngine } from './game/audio';
 import {
   activateTacticalOverdrive,
   createBattleState,
+  cycleLockedEnemy,
   drainAudioEvents,
   evaluateBattleRewards,
   FIXED_DT,
@@ -326,13 +327,21 @@ class AppController {
 
     this.battleView = new BattleView(this.panelBattle, {
       onStartBattle: () => this.startBattleFromUi(),
-      onChangeOrder: (next) => {
-        this.orders = { ...this.orders, ...next };
-        this.battleState.orders = { ...this.orders };
+      onSyncInput: (input) => {
+        // turnDeltaRad は加算バッファなので上書きせず維持
+        const pendingTurn = this.battleState.playerInput.turnDeltaRad;
+        this.battleState.playerInput = { ...input, turnDeltaRad: pendingTurn };
+      },
+      onAddAimDelta: (deltaYawRad) => {
+        this.battleState.playerInput.turnDeltaRad += deltaYawRad;
       },
       onActivateOverdrive: () => {
         this.sound.unlock();
         activateTacticalOverdrive(this.battleState);
+      },
+      onCycleLock: () => {
+        this.sound.unlock();
+        cycleLockedEnemy(this.battleState);
       },
       onTogglePause: () => {
         if (this.battleState.phase !== 'running') return;
@@ -603,6 +612,7 @@ class AppController {
     this.panelBattle.classList.toggle('active', scene === 'battle');
     this.panelCustom.classList.toggle('active', scene === 'custom');
     this.panelControl.classList.toggle('active', scene === 'control');
+    this.battleView.setSceneActive(scene === 'battle');
 
     if (scene === 'home') {
       this.homeView.render(this.save);

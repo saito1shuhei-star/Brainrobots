@@ -21,6 +21,7 @@ import type {
   MissionRank,
   MissionRecord,
   Particle,
+  PlayerControlInput,
   PowerMode,
   RangeOrder,
   TacticalOrders,
@@ -30,10 +31,24 @@ import type {
 export const FIXED_DT = 1 / 60;
 
 const RANGE_DISTANCE: Record<RangeOrder, number> = {
-  close: 128,
-  mid: 228,
-  long: 345,
+  close: 210,
+  mid: 380,
+  long: 560,
 };
+
+export function createDefaultPlayerInput(): PlayerControlInput {
+  return {
+    moveForward: 0,
+    moveRight: 0,
+    worldRelativeMove: false,
+    turnRate: 0,
+    turnDeltaRad: 0,
+    firing: false,
+    boosting: false,
+    cooling: false,
+    aimAssist: true,
+  };
+}
 
 export function wrapAngle(angle: number): number {
   let a = angle;
@@ -186,6 +201,7 @@ function createDroneEntity(params: {
     hitFlash: 0,
     muzzleFlash: 0,
     thrustIntensity: 0,
+    boostIntensity: 0,
     rcsLeftPulse: 0,
     rcsRightPulse: 0,
     strafeSign: params.team === 'player' ? 1 : -1,
@@ -226,7 +242,7 @@ export function createBattleState(
       loadout: playerLoadout,
       control: playerControl,
       x: ARENA_WIDTH * 0.5,
-      y: ARENA_HEIGHT - 84,
+      y: ARENA_HEIGHT - 190,
       angle: -Math.PI / 2,
     }),
   );
@@ -265,6 +281,7 @@ export function createBattleState(
     callouts: [],
     audioEvents: [],
     orders: { ...initialOrders },
+    playerInput: createDefaultPlayerInput(),
     manualFocusId: null,
     manualFocusTimer: 0,
     overdriveGauge: 0,
@@ -400,21 +417,16 @@ function selectTargetForDrone(
       if (manual) return manual;
     }
 
-    const priority = state.orders.priority;
+    // プレイヤー直接操作時は、現在の機首照準方向に最も近い敵を自動ロック候補にする
     let best = hostiles[0];
     let bestScore = -Infinity;
-
     for (const candidate of hostiles) {
-      const dist = Math.hypot(candidate.x - drone.x, candidate.y - drone.y);
-      let score = 0;
-      if (priority === 'nearest') {
-        score = -dist;
-      } else if (priority === 'lowestHp') {
-        const hpRatio = candidate.hp / candidate.maxHp;
-        score = -hpRatio * 1000 - dist * 0.15;
-      } else {
-        score = candidate.threatRating * 400 - dist * 0.15;
-      }
+      const dx = candidate.x - drone.x;
+      const dy = candidate.y - drone.y;
+      const dist = Math.hypot(dx, dy);
+      const bearing = Math.atan2(dy, dx);
+      const angDiff = Math.abs(wrapAngle(bearing - drone.angle));
+      const score = -angDiff * 650 - dist * 0.45;
       if (score > bestScore) {
         bestScore = score;
         best = candidate;
@@ -424,6 +436,19 @@ function selectTargetForDrone(
   }
 
   return hostiles[0];
+}
+
+export function computeLeadPoint(
+  shooter: DroneEntity,
+  target: DroneEntity,
+): { x: number; y: number } {
+  const dist = Math.hypot(target.x - shooter.x, target.y - shooter.y);
+  const leadFactor = 0.45 + shooter.stats.controlSkillFactor * 0.52;
+  const timeToHit = dist / Math.max(200, shooter.weapon.projectileSpeed);
+  return {
+    x: clamp(target.x + target.vx * timeToHit * leadFactor, 24, ARENA_WIDTH - 24),
+    y: clamp(target.y + target.vy * timeToHit * leadFactor, 24, ARENA_HEIGHT - 24),
+  };
 }
 
 function determineDronePowerMode(
@@ -456,14 +481,14 @@ function determineDesiredDistance(drone: DroneEntity, state: BattleState): numbe
   }
   switch (drone.role) {
     case 'scout':
-      return 125;
+      return 210;
     case 'heavy_gunner':
-      return 340;
+      return 560;
     case 'ace_duelist':
-      return 215;
+      return 340;
     case 'rifleman':
     default:
-      return 235;
+      return 380;
   }
 }
 
@@ -598,13 +623,13 @@ function fireWeapon(
   state: BattleState,
   drone: DroneEntity,
   mode: PowerMode,
-  target: DroneEntity,
+  target: DroneEntity | null,
 ): void {
   const weapon = drone.weapon;
   const stats = drone.stats;
   const isTacticalOd = drone.team === 'player' && state.overdriveActiveTimer > 0;
-  const heatScale = (mode === 'overdrive' ? 1.75 : 1.0) * (isTacticalOd ? 0.55 : 1.0);
-  const powerScale = (mode === 'overdrive' ? 1.65 : 1.0) * (isTacticalOd ? 0.65 : 1.0);
+  const heatScale = (mode === 'overdrive' ? 1.45 : 1.0) * (isTacticalOd ? 0.55 : 1.0);
+  const powerScale = (mode === 'overdrive' ? 1.35 : 1.0) * (isTacticalOd ? 0.65 : 1.0);
 
   if (drone.power < weapon.powerPerShot * 0.5) {
     return;
@@ -613,17 +638,18 @@ function fireWeapon(
   drone.power = clamp(drone.power - weapon.powerPerShot * powerScale, 0, stats.maxPower);
   drone.heat = clamp(drone.heat + weapon.heatPerShot * heatScale, 0, stats.heatCapacity * 1.15);
   const baseInterval =
-    (mode === 'overdrive' ? weapon.fireInterval * 0.8 : weapon.fireInterval) *
+    (mode === 'overdrive' ? weapon.fireInterval * 0.85 : weapon.fireInterval) *
     (isTacticalOd ? 0.68 : 1.0);
   drone.fireCooldown = baseInterval * drone.fireIntervalScale;
-  drone.muzzleFlash = 0.09;
+  drone.muzzleFlash = 0.095;
 
   const isRecoilless = weapon.recoilTorque === 0 && weapon.recoilImpulse === 0;
   drone.recoilAnim = isRecoilless ? 0.15 : isTacticalOd ? 0.38 : 1.0;
 
   // ステルス機に対する照準難化を加味した散布角
+  const evasionPenalty = target ? target.stats.evasionSpreadPenalty : 0;
   const spreadRad =
-    getEffectiveSpreadRad(drone, target.stats.evasionSpreadPenalty) *
+    getEffectiveSpreadRad(drone, evasionPenalty) *
     (isTacticalOd ? 0.45 : 1.0);
   const muzzleDist = stats.frameRadius + 9;
   const baseAngle = drone.angle + drone.aimJitterOffset;
@@ -642,7 +668,7 @@ function fireWeapon(
       ownerId: drone.id,
       team: drone.team,
       kind: weapon.kind,
-      targetId: target.id,
+      targetId: target ? target.id : null,
       homingTurnRate: weapon.homingTurnRate ?? 0,
       x: sx,
       y: sy,
@@ -654,12 +680,12 @@ function fireWeapon(
       knockback: (weapon.recoilImpulse * 0.35) / weapon.pellets,
       radius:
         weapon.id === 'coilgun_35'
-          ? 3.5
+          ? 3.8
           : weapon.kind === 'missile'
-            ? 3.2
+            ? 3.4
             : weapon.kind === 'laser'
-              ? 2.6
-              : 2.3,
+              ? 2.8
+              : 2.5,
       life: 0,
       maxLife: weapon.maxRange / weapon.projectileSpeed,
       color: isTacticalOd ? '#38bdf8' : weapon.color,
@@ -751,14 +777,29 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
 
   const distToTarget = target
     ? Math.hypot(target.x - drone.x, target.y - drone.y)
-    : 220;
-  const mode = determineDronePowerMode(drone, state, distToTarget);
+    : 380;
+
+  const isPlayer = drone.team === 'player';
+  const inp = state.playerInput;
+  const isPlayerBoosting =
+    isPlayer && inp.boosting && !inp.cooling && !drone.overheated && drone.power > 4;
+  drone.boostIntensity = isPlayerBoosting
+    ? Math.min(1, drone.boostIntensity + dt * 6)
+    : Math.max(0, drone.boostIntensity - dt * 5);
+
+  const mode: PowerMode = isPlayer
+    ? inp.cooling
+      ? 'cooling'
+      : isPlayerBoosting
+        ? 'overdrive'
+        : 'normal'
+    : determineDronePowerMode(drone, state, distToTarget);
 
   if (!drone.overheated && drone.heat >= stats.heatCapacity) {
     drone.overheated = true;
     addCallout(state, drone.x, drone.y - 26, '過熱制限', '#ef4444');
     spawnParticles(state, drone.x, drone.y, 10, '#f97316', 'smoke', 55, 0.5);
-    if (drone.team === 'player') {
+    if (isPlayer) {
       pushAudioEvent(state, { type: 'overheat' });
     }
   } else if (
@@ -766,14 +807,14 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
     drone.heat <= stats.heatCapacity * stats.overheatRecoveryRatio
   ) {
     drone.overheated = false;
-    if (drone.team === 'player') {
+    if (isPlayer) {
       addCallout(state, drone.x, drone.y - 24, '冷却完了', '#34d399');
     }
   }
 
   if (!drone.lowPower && drone.power <= stats.maxPower * 0.08) {
     drone.lowPower = true;
-    if (drone.team === 'player') {
+    if (isPlayer) {
       addCallout(state, drone.x, drone.y - 24, '電力低下', '#f59e0b');
     }
   } else if (drone.lowPower && drone.power >= stats.maxPower * 0.22) {
@@ -782,10 +823,63 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
 
   let moveDirX = 0;
   let moveDirY = 0;
+  let thrustInput = 0;
   let hasLos = false;
   let desiredOmega = 0;
 
-  if (target) {
+  if (isPlayer) {
+    // プレイヤー完全手動操縦（スティック／WASD移動＋自由照準＋ソフトエイムアシスト）
+    const inFwd = clamp(inp.moveForward, -1, 1);
+    const inRight = clamp(inp.moveRight, -1, 1);
+    let rawX = 0;
+    let rawY = 0;
+    if (inp.worldRelativeMove) {
+      rawX = inRight;
+      rawY = -inFwd;
+    } else {
+      const fX = Math.cos(drone.angle);
+      const fY = Math.sin(drone.angle);
+      const rX = -fY;
+      const rY = fX;
+      rawX = fX * inFwd + rX * inRight;
+      rawY = fY * inFwd + rY * inRight;
+    }
+    const rawMag = Math.hypot(rawX, rawY);
+    if (rawMag > 0.04) {
+      moveDirX = rawX / rawMag;
+      moveDirY = rawY / rawMag;
+      thrustInput = Math.min(1, rawMag);
+    } else if (isPlayerBoosting) {
+      // ニュートラル状態でブーストを押した場合は前方ダッシュ
+      moveDirX = Math.cos(drone.angle);
+      moveDirY = Math.sin(drone.angle);
+      thrustInput = 1.0;
+    }
+
+    // マウス／ドラッグの直接旋回＋キーボード連続旋回
+    const turnSpeedRad = 2.6 + stats.controlSkillFactor * 0.85;
+    let manualTurn = inp.turnDeltaRad + clamp(inp.turnRate, -1, 1) * turnSpeedRad * dt;
+    inp.turnDeltaRad = 0;
+    drone.desiredAngle = wrapAngle(drone.desiredAngle + manualTurn);
+
+    // 視界内のロック目標に対するソフトエイムアシスト（任意ON/OFF可）
+    if (target) {
+      hasLos = hasLineOfSight(drone.x, drone.y, target.x, target.y, state.mission.covers);
+      if (
+        inp.aimAssist &&
+        hasLos &&
+        Math.abs(manualTurn) < 0.04 &&
+        Math.abs(inp.turnRate) < 0.1
+      ) {
+        const lead = computeLeadPoint(drone, target);
+        const leadAngle = Math.atan2(lead.y - drone.y, lead.x - drone.x);
+        const diff = wrapAngle(leadAngle - drone.desiredAngle);
+        if (Math.abs(diff) < 0.24) {
+          drone.desiredAngle = wrapAngle(drone.desiredAngle + diff * Math.min(1, 3.6 * dt));
+        }
+      }
+    }
+  } else if (target) {
     const dx = target.x - drone.x;
     const dy = target.y - drone.y;
     const dist = Math.max(1, Math.hypot(dx, dy));
@@ -805,18 +899,17 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
     const desiredDist = determineDesiredDistance(drone, state);
     const distErr = dist - desiredDist;
 
-    let radialWeight = clamp(distErr / 85, -1, 1);
-    let strafeWeight = drone.role === 'heavy_gunner' ? 0.3 : 0.58;
+    let radialWeight = clamp(distErr / 130, -1, 1);
+    let strafeWeight = drone.role === 'heavy_gunner' ? 0.32 : 0.62;
     let flankX = perpX;
     let flankY = perpY;
 
     if (blockingCover) {
-      // 遮蔽物の左右端点のうち壁に詰まらず射線を通しやすい側へ回り込む
-      const leftX = blockingCover.x - drone.stats.frameRadius - 22;
-      const rightX = blockingCover.x + blockingCover.w + drone.stats.frameRadius + 22;
+      const leftX = blockingCover.x - drone.stats.frameRadius - 26;
+      const rightX = blockingCover.x + blockingCover.w + drone.stats.frameRadius + 26;
       const midY = blockingCover.y + blockingCover.h * 0.5;
-      const leftValid = leftX > 28;
-      const rightValid = rightX < ARENA_WIDTH - 28;
+      const leftValid = leftX > 36;
+      const rightValid = rightX < ARENA_WIDTH - 36;
       const leftCost =
         Math.hypot(leftX - drone.x, midY - drone.y) +
         Math.hypot(target.x - leftX, target.y - midY);
@@ -831,18 +924,15 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
       const fLen = Math.max(1, Math.hypot(fdx, fdy));
       flankX = fdx / fLen;
       flankY = fdy / fLen;
-      strafeWeight = mode === 'cooling' ? 0.45 : 1.35;
+      strafeWeight = mode === 'cooling' ? 0.45 : 1.38;
       radialWeight = mode === 'cooling' ? -0.35 : clamp(radialWeight, -0.2, 0.65);
     }
 
     moveDirX = dirX * radialWeight + flankX * strafeWeight;
     moveDirY = dirY * radialWeight + flankY * strafeWeight;
 
-    const leadFactor = 0.35 + stats.controlSkillFactor * 0.6;
-    const timeToHit = dist / drone.weapon.projectileSpeed;
-    const aimX = target.x + target.vx * timeToHit * leadFactor;
-    const aimY = target.y + target.vy * timeToHit * leadFactor;
-    drone.desiredAngle = Math.atan2(aimY - drone.y, aimX - drone.x);
+    const lead = computeLeadPoint(drone, target);
+    drone.desiredAngle = Math.atan2(lead.y - drone.y, lead.x - drone.x);
 
     const relVx = target.vx - drone.vx;
     const relVy = target.vy - drone.vy;
@@ -852,49 +942,50 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
       3.0,
     );
     desiredOmega = targetAngVel * (0.4 + stats.controlSkillFactor * 0.55);
+
+    const avoid = computeAvoidanceForce(drone, state.mission.covers);
+    moveDirX += avoid.ax * 1.45;
+    moveDirY += avoid.ay * 1.45;
+
+    const moveMag = Math.hypot(moveDirX, moveDirY);
+    if (moveMag > 0.001) {
+      moveDirX /= moveMag;
+      moveDirY /= moveMag;
+      thrustInput = moveMag > 0.05 ? clamp(moveMag, 0.35, 1) : 0;
+    }
   }
 
-  const avoid = computeAvoidanceForce(drone, state.mission.covers);
-  moveDirX += avoid.ax * 1.45;
-  moveDirY += avoid.ay * 1.45;
-
-  const moveMag = Math.hypot(moveDirX, moveDirY);
-  if (moveMag > 0.001) {
-    moveDirX /= moveMag;
-    moveDirY /= moveMag;
-  }
-
-  const isTacticalOd = drone.team === 'player' && state.overdriveActiveTimer > 0;
-  const modeThrustMult =
-    (mode === 'overdrive' ? 1.32 : mode === 'cooling' ? 0.65 : 1.0) *
-    (isTacticalOd ? 1.18 : 1.0);
+  const isTacticalOd = isPlayer && state.overdriveActiveTimer > 0;
+  const boostThrustMult = isPlayerBoosting ? 1.88 : mode === 'overdrive' ? 1.32 : mode === 'cooling' ? 0.68 : 1.0;
+  const boostSpeedMult = isPlayerBoosting ? 1.68 : mode === 'overdrive' ? 1.28 : mode === 'cooling' ? 0.72 : 1.0;
+  const modeThrustMult = boostThrustMult * (isTacticalOd ? 1.18 : 1.0);
   const modeTorqueMult =
-    (mode === 'overdrive' ? 1.22 : mode === 'cooling' ? 0.85 : 1.0) *
+    (mode === 'overdrive' ? 1.22 : mode === 'cooling' ? 0.88 : 1.0) *
     (isTacticalOd ? 1.25 : 1.0);
-  const overheatMult = drone.overheated ? 0.5 : 1.0;
-  const lowPowerMult = drone.lowPower ? 0.55 : 1.0;
+  const overheatMult = drone.overheated ? 0.52 : 1.0;
+  const lowPowerMult = drone.lowPower ? 0.58 : 1.0;
 
   const effectiveThrust = stats.thrustAccel * modeThrustMult * overheatMult * lowPowerMult;
   const effectiveTurnAccel = stats.turnAccel * modeTorqueMult * lowPowerMult;
 
-  const thrustInput = moveMag > 0.05 ? clamp(moveMag, 0.35, 1) : 0;
   drone.thrustIntensity = thrustInput;
 
   drone.vx += moveDirX * effectiveThrust * thrustInput * dt;
   drone.vy += moveDirY * effectiveThrust * thrustInput * dt;
 
   // 低軌道ステージでは慣性ドリフトが強め・減衰が控えめになる
-  const linearDrag = state.mission.linearDrag ?? 1.72;
+  const linearDrag = state.mission.linearDrag ?? 1.65;
   const angDampMult = state.mission.angularDampingMult ?? 1.0;
   drone.vx *= Math.exp(-linearDrag * dt);
   drone.vy *= Math.exp(-linearDrag * dt);
 
   const maxSpeed =
     stats.maxSpeed *
-    modeThrustMult *
+    boostSpeedMult *
+    (isTacticalOd ? 1.15 : 1.0) *
     overheatMult *
     lowPowerMult *
-    (state.mission.environment === 'orbital' ? 1.12 : 1.0);
+    (state.mission.environment === 'orbital' ? 1.14 : 1.0);
   const speed = Math.hypot(drone.vx, drone.vy);
   if (speed > maxSpeed && speed > 0.001) {
     const scale = maxSpeed / speed;
@@ -907,21 +998,27 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   resolveDroneCollisions(state, drone);
 
   const angleError = wrapAngle(drone.desiredAngle - drone.angle);
-  const kp = 11.0 + stats.controlSkillFactor * 5.0;
-  const kd = (2.6 + stats.controlSkillFactor * 1.4) * stats.dampingFactor * (isTacticalOd ? 1.35 : 1.0);
+  const kp = isPlayer
+    ? 18.0 + stats.controlSkillFactor * 8.0
+    : 11.0 + stats.controlSkillFactor * 5.0;
+  const kd =
+    (isPlayer ? 3.8 + stats.controlSkillFactor * 1.8 : 2.6 + stats.controlSkillFactor * 1.4) *
+    stats.dampingFactor *
+    (isTacticalOd ? 1.35 : 1.0);
   const controlEffort = clamp(kp * angleError - kd * (drone.omega - desiredOmega), -1, 1);
 
   if (controlEffort > 0.14) drone.rcsLeftPulse = Math.min(1, controlEffort);
   if (controlEffort < -0.14) drone.rcsRightPulse = Math.min(1, -controlEffort);
 
-  const jitterNoise = isTacticalOd
-    ? 0
-    : (1 - stats.controlSkillFactor) *
-      0.45 *
-      Math.sin(state.elapsed * 7.3 + (drone.team === 'player' ? 0 : 2.1));
+  const jitterNoise =
+    isTacticalOd || isPlayer
+      ? 0
+      : (1 - stats.controlSkillFactor) *
+        0.45 *
+        Math.sin(state.elapsed * 7.3 + 2.1);
 
-  drone.omega += (controlEffort * effectiveTurnAccel + jitterNoise) * dt;
-  drone.omega *= Math.exp(-0.8 * stats.dampingFactor * angDampMult * dt);
+  drone.omega += (controlEffort * effectiveTurnAccel * (isPlayer ? 1.35 : 1.0) + jitterNoise) * dt;
+  drone.omega *= Math.exp(-(isPlayer ? 1.25 : 0.8) * stats.dampingFactor * angDampMult * dt);
   drone.angle = wrapAngle(drone.angle + drone.omega * dt);
 
   // 3D姿勢（移動傾き＋反動ピッチ／被弾ロールのPD復帰）
@@ -932,9 +1029,9 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   const fwdSpeed = drone.vx * fwdX + drone.vy * fwdY;
   const rightSpeed = drone.vx * rightX + drone.vy * rightY;
   const tiltGain = 0.75 + (drone.control.tuning / 100) * 0.65;
-  const targetPitch = clamp((-fwdSpeed / Math.max(80, stats.maxSpeed)) * 0.14 * tiltGain, -0.22, 0.22);
-  const targetRoll = clamp((rightSpeed / Math.max(80, stats.maxSpeed)) * 0.2 * tiltGain, -0.28, 0.28);
-  const wobble = isTacticalOd ? 0 : (1 - drone.stability / 100) * 0.1;
+  const targetPitch = clamp((-fwdSpeed / Math.max(100, stats.maxSpeed)) * 0.15 * tiltGain, -0.24, 0.24);
+  const targetRoll = clamp((rightSpeed / Math.max(100, stats.maxSpeed)) * 0.22 * tiltGain, -0.3, 0.3);
+  const wobble = isTacticalOd ? 0 : (1 - drone.stability / 100) * 0.09;
   const pitchErr = targetPitch + wobble * Math.sin(state.elapsed * 9.5) - drone.pitch;
   const rollErr = targetRoll + wobble * Math.cos(state.elapsed * 8.2) - drone.roll;
   const attKp = (28 + stats.controlSkillFactor * 16) * (isTacticalOd ? 1.5 : 1.0);
@@ -945,8 +1042,8 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   drone.roll = clamp(drone.roll + drone.rollVel * dt, -0.46, 0.46);
 
   drone.aimJitterOffset *= Math.exp(-(4.5 + stats.controlSkillFactor * 5.0) * dt);
-  const recoveryBoost = (mode === 'cooling' ? 1.25 : 1.0) * (isTacticalOd ? 3.0 : 1.0);
-  const angularPenalty = isTacticalOd ? 0 : Math.min(12, Math.abs(drone.omega) * 2.2);
+  const recoveryBoost = (mode === 'cooling' ? 1.35 : 1.0) * (isTacticalOd ? 3.0 : 1.0);
+  const angularPenalty = isTacticalOd ? 0 : Math.min(10, Math.abs(drone.omega) * 1.8);
   const moveVibPenalty = isTacticalOd ? 0 : stats.moveStabilityPenalty * drone.thrustIntensity;
   drone.stability = clamp(
     drone.stability +
@@ -955,55 +1052,67 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
     100,
   );
 
+  const boostExtraPower = isPlayerBoosting ? (isTacticalOd ? 6.5 : 13.5) : 0;
   const movePowerCost =
-    stats.powerDrawMove * thrustInput * (mode === 'overdrive' ? 1.55 : mode === 'cooling' ? 0.5 : 1.0);
-  const regenScale = (mode === 'cooling' ? 1.5 : 1.0) * (isTacticalOd ? 1.4 : 1.0);
+    stats.powerDrawMove * thrustInput * (mode === 'cooling' ? 0.5 : 1.0) + boostExtraPower;
+  const regenScale = (mode === 'cooling' ? 1.65 : 1.0) * (isTacticalOd ? 1.45 : 1.0);
   drone.power = clamp(
     drone.power + (stats.powerRegen * regenScale - movePowerCost) * dt,
     0,
     stats.maxPower,
   );
 
+  const boostExtraHeat = isPlayerBoosting ? (isTacticalOd ? 4.5 : 10.5) : 0;
   const moveHeatGain =
     stats.heatMove *
-    thrustInput *
-    (mode === 'overdrive' ? 1.75 : mode === 'cooling' ? 0.35 : 1.0) *
-    (isTacticalOd ? 0.4 : 1.0);
-  const coolScale = (mode === 'cooling' ? 2.5 : 1.0) * (isTacticalOd ? 1.9 : 1.0);
+      thrustInput *
+      (mode === 'cooling' ? 0.35 : 1.0) *
+      (isTacticalOd ? 0.4 : 1.0) +
+    boostExtraHeat;
+  const coolScale = (mode === 'cooling' ? 2.65 : 1.0) * (isTacticalOd ? 1.9 : 1.0);
   drone.heat = clamp(
     drone.heat + (moveHeatGain - stats.coolingRate * coolScale) * dt,
     0,
     stats.heatCapacity * 1.15,
   );
 
-  if (mode === 'cooling' && Math.random() < 0.35) {
-    spawnParticles(state, drone.x, drone.y, 1, '#93c5fd', 'vent', 38, 0.35);
+  if (mode === 'cooling' && Math.random() < 0.4) {
+    spawnParticles(state, drone.x, drone.y, 1, '#93c5fd', 'vent', 44, 0.35);
   }
-  if (drone.overheated && Math.random() < 0.25) {
-    spawnParticles(state, drone.x, drone.y, 1, '#f97316', 'smoke', 30, 0.45);
+  if (drone.overheated && Math.random() < 0.28) {
+    spawnParticles(state, drone.x, drone.y, 1, '#f97316', 'smoke', 32, 0.45);
   }
-  if (drone.thrustIntensity > 0.48 && Math.random() < (isTacticalOd ? 0.55 : 0.24)) {
+  if (
+    (drone.thrustIntensity > 0.45 || isPlayerBoosting) &&
+    Math.random() < (isPlayerBoosting ? 0.78 : isTacticalOd ? 0.55 : 0.24)
+  ) {
     const tailX = drone.x - fwdX * (stats.frameRadius + 4);
     const tailY = drone.y - fwdY * (stats.frameRadius + 4);
-    const trailColor = isTacticalOd
-      ? '#67e8f9'
-      : drone.team === 'player'
-        ? '#38bdf8'
-        : '#fb7185';
-    spawnParticles(state, tailX, tailY, 1, trailColor, 'trail', 18, 0.28);
+    const trailColor = isPlayerBoosting
+      ? '#f59e0b'
+      : isTacticalOd
+        ? '#67e8f9'
+        : isPlayer
+          ? '#38bdf8'
+          : '#fb7185';
+    spawnParticles(state, tailX, tailY, 1, trailColor, 'trail', isPlayerBoosting ? 36 : 18, 0.3);
   }
 
   drone.stabilitySum += drone.stability;
   drone.stabilitySamples += 1;
 
-  if (
+  if (isPlayer) {
+    if (inp.firing && mode !== 'cooling' && !drone.overheated && drone.fireCooldown <= 0) {
+      fireWeapon(state, drone, mode, target);
+    }
+  } else if (
     target &&
     mode !== 'cooling' &&
     !drone.overheated &&
     drone.fireCooldown <= 0 &&
     hasLos &&
     distToTarget <= drone.weapon.maxRange * 1.04 &&
-    Math.abs(angleError) < 0.12
+    Math.abs(angleError) < 0.14
   ) {
     fireWeapon(state, drone, mode, target);
   }
@@ -1396,12 +1505,13 @@ export function stepBattle(state: BattleState, dt: number): void {
     state.overdriveActiveTimer = Math.max(0, state.overdriveActiveTimer - simDt);
   } else {
     const playerRef = state.drones.find((d) => d.team === 'player' && d.alive);
+    const boostBonus = playerRef && playerRef.boostIntensity > 0.5 ? 4.2 : 0;
     const speedBonus =
       playerRef && Math.hypot(playerRef.vx, playerRef.vy) > playerRef.stats.maxSpeed * 0.55
         ? 1.8
         : 0;
     state.overdriveGauge = clamp(
-      state.overdriveGauge + (3.6 + speedBonus) * simDt,
+      state.overdriveGauge + (3.6 + speedBonus + boostBonus) * simDt,
       0,
       100,
     );
@@ -1465,7 +1575,29 @@ export function extractTelemetry(state: BattleState): BattleTelemetry {
     overdriveGauge: state.overdriveGauge,
     overdriveActive: state.overdriveActiveTimer > 0,
     overdriveRemaining: state.overdriveActiveTimer,
+    playerBoosting: player.boostIntensity > 0.2,
+    playerCooling: state.playerInput.cooling,
+    playerSpeed: Math.hypot(player.vx, player.vy),
+    aimAssist: state.playerInput.aimAssist,
   };
+}
+
+export function cycleLockedEnemy(state: BattleState): boolean {
+  if (state.phase !== 'running') return false;
+  const player = state.drones.find((d) => d.team === 'player' && d.alive);
+  const enemies = state.drones.filter((d) => d.team === 'enemy' && d.alive);
+  if (!player || enemies.length === 0) return false;
+
+  const curId = state.manualFocusId ?? player.targetId;
+  const idx = enemies.findIndex((e) => e.id === curId);
+  const next = enemies[(idx + 1) % enemies.length];
+  state.manualFocusId = next.id;
+  state.manualFocusTimer = 14.0;
+  // ターゲット切替時に穏やかに目標方向へ向くアシスト（手動でいつでも上書き可）
+  player.desiredAngle = Math.atan2(next.y - player.y, next.x - player.x);
+  addCallout(state, next.x, next.y - 24, `LOCK ${next.callsign}`, '#22d3ee');
+  pushAudioEvent(state, { type: 'lock' });
+  return true;
 }
 
 export function trySelectEnemyAtPoint(

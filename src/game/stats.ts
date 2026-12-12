@@ -57,10 +57,10 @@ export function computeStats(loadout: Loadout, control: ControlProfile): Compute
       thermalStability * 28) *
     (1.16 - tuningNorm * 0.32);
 
-  // 2Dアリーナ px/s^2 スケール調整
-  const thrustAccel = (propulsion.thrust / totalMass) * 1.85 * agilityFactor;
-  const turnAccel = (propulsion.torque / inertia) * 2.4 * (0.86 + tuningNorm * 0.38);
-  const maxSpeed = clamp(thrustAccel / 1.72, 76, 238);
+  // 広大2D/3Dアリーナ (1400x1400) 向け推進・旋回スケール
+  const thrustAccel = (propulsion.thrust / totalMass) * 2.45 * agilityFactor;
+  const turnAccel = (propulsion.torque / inertia) * 3.1 * (0.88 + tuningNorm * 0.36);
+  const maxSpeed = clamp(thrustAccel / 1.48, 125, 335);
 
   const powerRegen = thermal.powerRegen + propulsion.powerAuxRegen;
   const coolingRate = thermal.coolingRate + (frame.coolingBonus ?? 0);

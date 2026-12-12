@@ -64,7 +64,7 @@ export class HomeView {
           <header class="home-topbar">
             <div class="brand">
               <span class="brand-name">BRAINROBOTS</span>
-              <span class="brand-ver">v0.5 FPV</span>
+              <span class="brand-ver">v0.6 MANUAL 3D</span>
             </div>
             <div class="home-topbar-right">
               <div class="home-meta" data-role="home-meta"></div>
@@ -78,7 +78,7 @@ export class HomeView {
             <section class="home-mission-card" aria-label="出撃ミッション選択">
               <div class="home-section-head">
                 <h2>出撃ミッション</h2>
-                <span class="home-section-kicker">ARENA-04 / LEO ORBIT</span>
+                <span class="home-section-kicker">140m HANGAR / LEO ORBIT</span>
               </div>
               <div class="mission-list home-mission-list" data-role="home-missions"></div>
               <p class="mission-desc home-mission-desc" data-role="home-mission-desc"></p>
