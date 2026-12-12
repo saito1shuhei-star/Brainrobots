@@ -8,7 +8,7 @@ import {
   WEAPON_LIST,
   WEAPONS,
 } from '../data/parts';
-import { renderPreviewDrone } from '../game/renderer';
+import { CustomPreview3D } from '../game/renderer3d';
 import { computeStats } from '../game/stats';
 import type {
   ControlProfile,
@@ -18,7 +18,7 @@ import type {
   ThermalId,
   WeaponId,
 } from '../game/types';
-import { escapeHtml, syncCanvasDpr } from './canvasUtils';
+import { escapeHtml } from './canvasUtils';
 
 type PartCategory = 'frame' | 'propulsion' | 'weapon' | 'thermal';
 
@@ -30,79 +30,108 @@ export class CustomView {
   private root: HTMLElement;
   private callbacks: CustomViewCallbacks;
   private category: PartCategory = 'frame';
+  private preview3d!: CustomPreview3D;
 
-  constructor(root: HTMLElement, callbacks: CustomViewCallbacks) {
+  private summaryEl!: HTMLElement;
+  private statsGridEl!: HTMLElement;
+  private catTabsEl!: HTMLElement;
+  private partsListEl!: HTMLElement;
+
+  private currentLoadout!: Loadout;
+  private currentControl!: ControlProfile;
+
+  constructor(
+    root: HTMLElement,
+    initialLoadout: Loadout,
+    initialControl: ControlProfile,
+    callbacks: CustomViewCallbacks,
+  ) {
     this.root = root;
+    this.currentLoadout = initialLoadout;
+    this.currentControl = initialControl;
     this.callbacks = callbacks;
+    this.buildDom();
   }
 
-  public render(loadout: Loadout, control: ControlProfile): void {
-    const stats = computeStats(loadout, control);
-    const weapon = WEAPONS[loadout.weaponId];
-    const frame = FRAMES[loadout.frameId];
-    const propulsion = PROPULSIONS[loadout.propulsionId];
-    const thermal = THERMALS[loadout.thermalId];
-
-    const twRatio = (propulsion.thrust / (stats.totalMass * 9.8)).toFixed(1);
-
+  private buildDom(): void {
     this.root.innerHTML = `
       <div class="scroll-panel">
         <section class="card preview-section">
-          <div class="preview-header">
-            <canvas class="preview-canvas" data-role="preview-canvas"></canvas>
-            <div class="preview-summary">
-              <div class="preview-title">機体構成 BR-01</div>
-              <div class="preview-parts-text">
-                ${escapeHtml(frame.shortName)} ／ ${escapeHtml(propulsion.shortName)}<br>
-                ${escapeHtml(weapon.shortName)} ／ ${escapeHtml(thermal.shortName)}
-              </div>
-              <div class="spec-chips">
-                <span>総重量 ${stats.totalMass}kg</span>
-                <span>慣性 ${stats.inertia.toFixed(1)}kg·m²</span>
-                <span>推力比 ${twRatio}</span>
-              </div>
-            </div>
+          <div class="preview-3d-wrap">
+            <canvas class="preview-3d-canvas" data-role="preview-3d"></canvas>
+            <div class="preview-3d-hint">指ドラッグで360°回転</div>
           </div>
-
-          <div class="stats-grid">
-            <div class="stat-item"><span>耐久 HP</span><strong>${stats.maxHp} <small>(軽減${Math.round(stats.armorMitigation * 100)}%)</small></strong></div>
-            <div class="stat-item"><span>最大速度</span><strong>${Math.round(stats.maxSpeed)} px/s</strong></div>
-            <div class="stat-item"><span>電力容量</span><strong>${stats.maxPower} <small>(+${stats.powerRegen.toFixed(1)}/s)</small></strong></div>
-            <div class="stat-item"><span>熱容量</span><strong>+${stats.heatCapacity}℃ <small>(-${stats.coolingRate.toFixed(1)}/s)</small></strong></div>
-            <div class="stat-item"><span>1射反動負荷</span><strong>-${stats.recoilImpactEstimate.toFixed(1)}%</strong></div>
-            <div class="stat-item"><span>適正交戦距離</span><strong>${weapon.optimalRange} px</strong></div>
-          </div>
+          <div class="preview-summary" data-role="preview-summary"></div>
+          <div class="stats-grid" data-role="stats-grid"></div>
         </section>
 
-        <section class="category-tabs" role="tablist">
+        <section class="category-tabs" role="tablist" data-role="cat-tabs">
           ${this.renderCatTab('frame', 'フレーム')}
           ${this.renderCatTab('propulsion', '推進')}
           ${this.renderCatTab('weapon', '武装')}
           ${this.renderCatTab('thermal', '電池/冷却')}
         </section>
 
-        <section class="parts-list">
-          ${this.renderPartsForCategory(loadout)}
-        </section>
+        <section class="parts-list" data-role="parts-list"></section>
       </div>
     `;
 
-    const canvas = this.root.querySelector<HTMLCanvasElement>('[data-role="preview-canvas"]');
-    if (canvas) {
-      const synced = syncCanvasDpr(canvas);
-      if (synced) {
-        renderPreviewDrone(synced.ctx, loadout, synced.width, synced.height);
-      }
-    }
+    const q = <T extends HTMLElement>(role: string): T =>
+      this.root.querySelector(`[data-role="${role}"]`) as T;
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
+    this.preview3d = new CustomPreview3D(q<HTMLCanvasElement>('preview-3d'));
+    this.summaryEl = q<HTMLElement>('preview-summary');
+    this.statsGridEl = q<HTMLElement>('stats-grid');
+    this.catTabsEl = q<HTMLElement>('cat-tabs');
+    this.partsListEl = q<HTMLElement>('parts-list');
+
+    this.catTabsEl.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.category = btn.dataset.cat as PartCategory;
-        this.render(loadout, control);
+        this.render(this.currentLoadout, this.currentControl);
       });
     });
+  }
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-part-id]').forEach((btn) => {
+  public render(loadout: Loadout, control: ControlProfile): void {
+    this.currentLoadout = loadout;
+    this.currentControl = control;
+    this.preview3d.setLoadout(loadout);
+
+    const stats = computeStats(loadout, control);
+    const weapon = WEAPONS[loadout.weaponId];
+    const frame = FRAMES[loadout.frameId];
+    const propulsion = PROPULSIONS[loadout.propulsionId];
+    const thermal = THERMALS[loadout.thermalId];
+    const twRatio = (propulsion.thrust / (stats.totalMass * 9.8)).toFixed(1);
+
+    this.summaryEl.innerHTML = `
+      <div class="preview-title">機体構成 BR-01 (3Dプレビュー)</div>
+      <div class="preview-parts-text">
+        ${escapeHtml(frame.shortName)} ／ ${escapeHtml(propulsion.shortName)} ／ ${escapeHtml(weapon.shortName)} ／ ${escapeHtml(thermal.shortName)}
+      </div>
+      <div class="spec-chips">
+        <span>総重量 ${stats.totalMass}kg</span>
+        <span>慣性 ${stats.inertia.toFixed(1)}kg·m²</span>
+        <span>推力比 ${twRatio}</span>
+      </div>
+    `;
+
+    this.statsGridEl.innerHTML = `
+      <div class="stat-item"><span>耐久 HP</span><strong>${stats.maxHp} <small>(軽減${Math.round(stats.armorMitigation * 100)}%)</small></strong></div>
+      <div class="stat-item"><span>最大速度</span><strong>${Math.round(stats.maxSpeed)} px/s</strong></div>
+      <div class="stat-item"><span>電力容量</span><strong>${stats.maxPower} <small>(+${stats.powerRegen.toFixed(1)}/s)</small></strong></div>
+      <div class="stat-item"><span>熱容量</span><strong>+${stats.heatCapacity}℃ <small>(-${stats.coolingRate.toFixed(1)}/s)</small></strong></div>
+      <div class="stat-item"><span>1射反動負荷</span><strong>-${stats.recoilImpactEstimate.toFixed(1)}%</strong></div>
+      <div class="stat-item"><span>適正交戦距離</span><strong>${weapon.optimalRange} px</strong></div>
+    `;
+
+    this.catTabsEl.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.cat === this.category);
+    });
+
+    this.partsListEl.innerHTML = this.renderPartsForCategory(loadout);
+    this.partsListEl.querySelectorAll<HTMLButtonElement>('[data-part-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const partId = btn.dataset.partId!;
         const next: Loadout = { ...loadout };
@@ -113,6 +142,10 @@ export class CustomView {
         this.callbacks.onChangeLoadout(next);
       });
     });
+  }
+
+  public tick(dt: number, loadout: Loadout): void {
+    this.preview3d.tick(dt, loadout);
   }
 
   private renderCatTab(cat: PartCategory, label: string): string {

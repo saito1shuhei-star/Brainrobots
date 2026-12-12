@@ -143,6 +143,11 @@ function createDroneEntity(params: {
     angle: params.angle,
     omega: 0,
     desiredAngle: params.angle,
+    pitch: 0,
+    pitchVel: 0,
+    roll: 0,
+    rollVel: 0,
+    recoilAnim: 0,
     hp: scaledMaxHp,
     maxHp: scaledMaxHp,
     stability: 100,
@@ -518,6 +523,7 @@ function fireWeapon(state: BattleState, drone: DroneEntity, mode: PowerMode): vo
     mode === 'overdrive' ? weapon.fireInterval * 0.8 : weapon.fireInterval;
   drone.fireCooldown = baseInterval * drone.fireIntervalScale;
   drone.muzzleFlash = 0.09;
+  drone.recoilAnim = 1.0;
 
   // 発射時点の散布角を算出
   const spreadRad = getEffectiveSpreadRad(drone);
@@ -580,6 +586,16 @@ function fireWeapon(state: BattleState, drone: DroneEntity, mode: PowerMode): vo
     0.25,
   );
 
+  // 3Dノーズ反動跳ね上がり＆ロールキック
+  drone.pitchVel += clamp(
+    rawTorqueRatio * 0.42 * (1 - stats.recoilMitigation * 0.72) * tuningRecoilMult,
+    0.35,
+    4.8,
+  );
+  drone.rollVel +=
+    kickDirection *
+    clamp(rawTorqueRatio * 0.16 * (1 - stats.recoilMitigation * 0.75), 0.1, 1.8);
+
   if (prevStability >= 55 && drone.stability < 55 && drone.team === 'player') {
     addCallout(state, drone.x, drone.y - 24, '姿勢乱れ', '#f59e0b');
   }
@@ -602,6 +618,7 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   const stats = drone.stats;
   drone.hitFlash = Math.max(0, drone.hitFlash - dt);
   drone.muzzleFlash = Math.max(0, drone.muzzleFlash - dt);
+  drone.recoilAnim = Math.max(0, drone.recoilAnim - dt * 5.5);
   drone.fireCooldown = Math.max(0, drone.fireCooldown - dt);
   drone.rcsLeftPulse = Math.max(0, drone.rcsLeftPulse - dt * 3);
   drone.rcsRightPulse = Math.max(0, drone.rcsRightPulse - dt * 3);
@@ -755,6 +772,26 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
   drone.omega *= Math.exp(-0.8 * stats.dampingFactor * dt);
   drone.angle = wrapAngle(drone.angle + drone.omega * dt);
 
+  // 3D姿勢（移動傾き＋反動ピッチ／被弾ロールのPD復帰）
+  const fwdX = Math.cos(drone.angle);
+  const fwdY = Math.sin(drone.angle);
+  const rightX = -fwdY;
+  const rightY = fwdX;
+  const fwdSpeed = drone.vx * fwdX + drone.vy * fwdY;
+  const rightSpeed = drone.vx * rightX + drone.vy * rightY;
+  const tiltGain = 0.75 + (drone.control.tuning / 100) * 0.65;
+  const targetPitch = clamp((-fwdSpeed / Math.max(80, stats.maxSpeed)) * 0.14 * tiltGain, -0.22, 0.22);
+  const targetRoll = clamp((rightSpeed / Math.max(80, stats.maxSpeed)) * 0.2 * tiltGain, -0.28, 0.28);
+  const wobble = (1 - drone.stability / 100) * 0.1;
+  const pitchErr = targetPitch + wobble * Math.sin(state.elapsed * 9.5) - drone.pitch;
+  const rollErr = targetRoll + wobble * Math.cos(state.elapsed * 8.2) - drone.roll;
+  const attKp = 28 + stats.controlSkillFactor * 16;
+  const attKd = (6.8 + stats.controlSkillFactor * 2.5) * stats.dampingFactor;
+  drone.pitchVel += (attKp * pitchErr - attKd * drone.pitchVel) * dt;
+  drone.rollVel += (attKp * rollErr - attKd * drone.rollVel) * dt;
+  drone.pitch = clamp(drone.pitch + drone.pitchVel * dt, -0.46, 0.46);
+  drone.roll = clamp(drone.roll + drone.rollVel * dt, -0.46, 0.46);
+
   // 照準ジッターと安定度の自然回復
   drone.aimJitterOffset *= Math.exp(-(4.5 + stats.controlSkillFactor * 5.0) * dt);
   const recoveryBoost = mode === 'cooling' ? 1.25 : 1.0;
@@ -874,6 +911,14 @@ function updateProjectiles(state: BattleState, dt: number): void {
         proj.damage * 0.16 * (1 - hitDrone.stats.recoilMitigation * 0.45);
       hitDrone.stability = clamp(hitDrone.stability - hitStabDrop, 0, 100);
       hitDrone.omega += (Math.random() - 0.5) * 2.2 * (1 - hitDrone.stats.controlSkillFactor * 0.5);
+
+      const hfx = Math.cos(hitDrone.angle);
+      const hfy = Math.sin(hitDrone.angle);
+      const hrx = -hfy;
+      const hry = hfx;
+      const impactMag = clamp((proj.damage * 0.055) * (1 - hitDrone.stats.recoilMitigation * 0.4), 0.3, 3.2);
+      hitDrone.pitchVel += -(pnx * hfx + pny * hfy) * impactMag;
+      hitDrone.rollVel += (pnx * hrx + pny * hry) * impactMag * 1.15;
 
       spawnParticles(state, proj.x, proj.y, 6, proj.color, 'spark', 110, 0.22);
 
@@ -1048,6 +1093,11 @@ export interface DryFireSim {
   active: boolean;
   angle: number;
   omega: number;
+  pitch: number;
+  pitchVel: number;
+  roll: number;
+  rollVel: number;
+  recoilAnim: number;
   stability: number;
   shotsRemaining: number;
   cooldown: number;
@@ -1066,6 +1116,11 @@ export function createDryFireSim(
     active: false,
     angle: 0,
     omega: 0,
+    pitch: 0,
+    pitchVel: 0,
+    roll: 0,
+    rollVel: 0,
+    recoilAnim: 0,
     stability: 100,
     shotsRemaining: 0,
     cooldown: 0,
@@ -1090,6 +1145,11 @@ export function triggerDryFireBurst(
   sim.stability = 100;
   sim.angle = 0;
   sim.omega = 0;
+  sim.pitch = 0;
+  sim.pitchVel = 0;
+  sim.roll = 0;
+  sim.rollVel = 0;
+  sim.recoilAnim = 0;
 }
 
 export function stepDryFireSim(sim: DryFireSim, dt: number): void {
@@ -1097,12 +1157,14 @@ export function stepDryFireSim(sim: DryFireSim, dt: number): void {
   const weapon = WEAPONS[sim.loadout.weaponId];
 
   sim.muzzleFlash = Math.max(0, sim.muzzleFlash - dt);
+  sim.recoilAnim = Math.max(0, sim.recoilAnim - dt * 5.5);
   if (sim.active && sim.shotsRemaining > 0) {
     sim.cooldown -= dt;
     if (sim.cooldown <= 0) {
       sim.shotsRemaining -= 1;
       sim.cooldown = Math.max(0.24, Math.min(0.65, weapon.fireInterval));
       sim.muzzleFlash = 0.09;
+      sim.recoilAnim = 1.0;
 
       const tuningNorm = sim.control.tuning / 100;
       const tuningRecoilMult = 0.78 + tuningNorm * 0.48;
@@ -1117,6 +1179,14 @@ export function stepDryFireSim(sim: DryFireSim, dt: number): void {
         (rawTorqueRatio * 0.14) *
         (1 - stats.recoilMitigation * 0.75) *
         (0.85 + tuningNorm * 0.4);
+      sim.pitchVel += clamp(
+        rawTorqueRatio * 0.42 * (1 - stats.recoilMitigation * 0.72) * tuningRecoilMult,
+        0.35,
+        4.8,
+      );
+      sim.rollVel +=
+        dir *
+        clamp(rawTorqueRatio * 0.16 * (1 - stats.recoilMitigation * 0.75), 0.1, 1.8);
     }
   }
 
@@ -1127,6 +1197,13 @@ export function stepDryFireSim(sim: DryFireSim, dt: number): void {
   sim.omega += accel * dt;
   sim.omega *= Math.exp(-2.3 * stats.dampingFactor * dt);
   sim.angle = clamp(sim.angle + sim.omega * dt, -0.75, 0.75);
+
+  const attKp = 28 + stats.controlSkillFactor * 16;
+  const attKd = (6.8 + stats.controlSkillFactor * 2.5) * stats.dampingFactor;
+  sim.pitchVel += (-attKp * sim.pitch - attKd * sim.pitchVel) * dt;
+  sim.rollVel += (-attKp * sim.roll - attKd * sim.rollVel) * dt;
+  sim.pitch = clamp(sim.pitch + sim.pitchVel * dt, -0.46, 0.46);
+  sim.roll = clamp(sim.roll + sim.rollVel * dt, -0.46, 0.46);
 
   sim.stability = clamp(
     sim.stability + stats.stabilityRecoveryRate * dt,

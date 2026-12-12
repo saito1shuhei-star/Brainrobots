@@ -1,10 +1,7 @@
 import { AMBIENT_TEMP_C, MISSIONS } from '../data/missions';
 import { FRAMES, WEAPONS } from '../data/parts';
-import { canvasPointToArena, renderBattleCanvas } from '../game/renderer';
-import {
-  extractTelemetry,
-  trySelectEnemyAtPoint,
-} from '../game/physics';
+import { extractTelemetry } from '../game/physics';
+import { BattleRenderer3D } from '../game/renderer3d';
 import type {
   BattleState,
   Loadout,
@@ -13,21 +10,23 @@ import type {
   TacticalOrders,
   TargetPriority,
 } from '../game/types';
-import { escapeHtml, syncCanvasDpr } from './canvasUtils';
+import { escapeHtml } from './canvasUtils';
 
 export interface BattleViewCallbacks {
   onSelectMission: (missionId: string) => void;
   onStartBattle: () => void;
   onChangeOrder: (next: Partial<TacticalOrders>) => void;
   onGoToControlTab: () => void;
+  onTapArena: (arenaX: number, arenaY: number) => void;
 }
 
 export class BattleView {
   private root: HTMLElement;
   private callbacks: BattleViewCallbacks;
 
-  private canvas!: HTMLCanvasElement;
+  private renderer3d!: BattleRenderer3D;
   private overlayEl!: HTMLElement;
+  private camModeBtn!: HTMLButtonElement;
   private hpFill!: HTMLElement;
   private hpValue!: HTMLElement;
   private hpBadge!: HTMLElement;
@@ -93,12 +92,17 @@ export class BattleView {
           </div>
           <div class="telemetry-sub" data-role="sub-status">
             <span>待機中</span>
-            <span>敵機タップで手動ロック可</span>
+            <span>ドラッグ回転・ピンチ拡大・敵タップロック</span>
           </div>
         </section>
 
         <section class="arena-wrap">
-          <canvas class="arena-canvas" data-role="arena-canvas"></canvas>
+          <canvas class="arena-canvas" data-role="arena-webgl"></canvas>
+          <canvas class="arena-hud-canvas" data-role="arena-hud"></canvas>
+          <div class="cam-controls">
+            <button type="button" class="cam-btn" data-role="cam-mode-btn">視点: 俯瞰</button>
+            <button type="button" class="cam-btn" data-role="cam-reset-btn">正面</button>
+          </div>
           <div class="arena-overlay" data-role="arena-overlay"></div>
         </section>
 
@@ -134,8 +138,14 @@ export class BattleView {
     const q = <T extends HTMLElement>(role: string): T =>
       this.root.querySelector(`[data-role="${role}"]`) as T;
 
-    this.canvas = q<HTMLCanvasElement>('arena-canvas');
+    const webglCanvas = q<HTMLCanvasElement>('arena-webgl');
+    const hudCanvas = q<HTMLCanvasElement>('arena-hud');
+    this.renderer3d = new BattleRenderer3D(webglCanvas, hudCanvas, (ax, ay) => {
+      this.callbacks.onTapArena(ax, ay);
+    });
+
     this.overlayEl = q<HTMLElement>('arena-overlay');
+    this.camModeBtn = q<HTMLButtonElement>('cam-mode-btn');
     this.hpFill = q<HTMLElement>('hp-fill');
     this.hpValue = q<HTMLElement>('hp-val');
     this.hpBadge = q<HTMLElement>('hp-badge');
@@ -149,6 +159,15 @@ export class BattleView {
     this.powerValue = q<HTMLElement>('power-val');
     this.powerBadge = q<HTMLElement>('power-badge');
     this.subStatusEl = q<HTMLElement>('sub-status');
+
+    this.camModeBtn.addEventListener('click', () => {
+      const mode = this.renderer3d.toggleCameraMode();
+      this.camModeBtn.textContent = mode === 'overview' ? '視点: 俯瞰' : '視点: 追従';
+    });
+
+    q<HTMLButtonElement>('cam-reset-btn').addEventListener('click', () => {
+      this.renderer3d.resetCamera();
+    });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-order-range]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -170,29 +189,16 @@ export class BattleView {
     });
   }
 
-  public bindCanvasTap(getState: () => BattleState): void {
-    this.canvas.addEventListener('pointerdown', (ev) => {
-      const state = getState();
-      if (state.phase !== 'running') return;
-      const pt = canvasPointToArena(this.canvas, ev.clientX, ev.clientY);
-      trySelectEnemyAtPoint(state, pt.x, pt.y);
-    });
-  }
-
   private setBadge(el: HTMLElement, text: string, level: 'ok' | 'warn' | 'danger'): void {
     el.textContent = text;
     el.className = `meter-badge ${level}`;
   }
 
   public update(state: BattleState, loadout: Loadout, controlLevel: number): void {
-    const synced = syncCanvasDpr(this.canvas);
-    if (synced) {
-      renderBattleCanvas(synced.ctx, state, synced.width, synced.height);
-    }
+    this.renderer3d.render(state);
 
     const t = extractTelemetry(state);
 
-    // 4大メーター更新
     const hpPct = Math.max(0, Math.min(100, (t.playerHp / t.playerMaxHp) * 100));
     this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
     this.hpValue.textContent = `${Math.ceil(t.playerHp)} / ${t.playerMaxHp}`;
@@ -235,7 +241,6 @@ export class BattleView {
       t.playerLowPower ? 'danger' : powerPct < 30 ? 'warn' : 'ok',
     );
 
-    // サブステータス
     const lockText = t.lockedTargetCallsign ? `照準: ${t.lockedTargetCallsign}` : '照準: 探索中';
     const timeText = `${t.elapsed.toFixed(1)}s`;
     this.subStatusEl.innerHTML = `
@@ -243,7 +248,6 @@ export class BattleView {
       <span>命中率 ${t.playerAccuracy}% ・ ${timeText}</span>
     `;
 
-    // 指令ボタン選択状態
     this.root.querySelectorAll<HTMLButtonElement>('[data-order-range]').forEach((b) => {
       b.classList.toggle('active', b.dataset.orderRange === state.orders.range);
     });
@@ -254,7 +258,6 @@ export class BattleView {
       b.classList.toggle('active', b.dataset.orderPower === state.orders.powerMode);
     });
 
-    // オーバーレイ更新（状態や装備が変わったときのみDOM再構築）
     const loadoutKey = `${loadout.frameId}|${loadout.propulsionId}|${loadout.weaponId}|${loadout.thermalId}`;
     if (
       state.phase !== this.lastPhase ||
@@ -298,14 +301,14 @@ export class BattleView {
 
       this.overlayEl.innerHTML = `
         <div class="overlay-card">
-          <div class="overlay-kicker">ARENA-04 // 模擬戦術試験</div>
+          <div class="overlay-kicker">ARENA-04 // 3D戦術試験 v0.2</div>
           <h2 class="overlay-title">出撃ミッション選択</h2>
           <div class="mission-list">${missionCards}</div>
           <p class="mission-desc">${escapeHtml(state.mission.description)}</p>
           <div class="loadout-mini">
             自機 BR-01：${escapeHtml(frame.shortName)} ／ ${escapeHtml(weapon.shortName)} ／ 制御Lv.${controlLevel}
           </div>
-          <button type="button" class="primary-btn" data-action="start">出撃開始（自律戦闘）</button>
+          <button type="button" class="primary-btn" data-action="start">出撃開始（3D自律戦闘）</button>
         </div>
       `;
 

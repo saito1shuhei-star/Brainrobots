@@ -138,6 +138,11 @@ export interface DroneEntity {
   angle: number;
   omega: number;
   desiredAngle: number;
+  pitch: number;
+  pitchVel: number;
+  roll: number;
+  rollVel: number;
+  recoilAnim: number;
   hp: number;
   maxHp: number;
   stability: number;

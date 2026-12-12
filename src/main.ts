@@ -1,7 +1,12 @@
 import './style.css';
 import { getMissionById } from './data/missions';
 import { DEFAULT_LOADOUT, FRAMES, PROPULSIONS, THERMALS, WEAPONS } from './data/parts';
-import { createBattleState, FIXED_DT, stepBattle } from './game/physics';
+import {
+  createBattleState,
+  FIXED_DT,
+  stepBattle,
+  trySelectEnemyAtPoint,
+} from './game/physics';
 import { clamp, getExpForNextLevel, MAX_CONTROL_LEVEL } from './game/stats';
 import type {
   BattleState,
@@ -14,7 +19,8 @@ import { BattleView } from './ui/battleView';
 import { ControlView } from './ui/controlView';
 import { CustomView } from './ui/customView';
 
-const SAVE_KEY = 'brainrobots_v01_save';
+const SAVE_KEY = 'brainrobots_v02_save';
+const LEGACY_SAVE_KEY = 'brainrobots_v01_save';
 
 type ActiveTab = 'battle' | 'custom' | 'control';
 
@@ -30,7 +36,7 @@ function createDefaultSave(): SaveData {
 
 function loadSaveData(): SaveData {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
     if (!raw) return createDefaultSave();
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     const def = createDefaultSave();
@@ -109,7 +115,7 @@ class AppController {
         <header class="app-header">
           <div class="brand">
             <span class="brand-name">BRAINROBOTS</span>
-            <span class="brand-ver">Ver.0.1</span>
+            <span class="brand-ver">Ver.0.2 3D</span>
           </div>
           <div class="header-meta" data-role="header-meta"></div>
         </header>
@@ -150,19 +156,26 @@ class AppController {
         this.battleState.orders = { ...this.orders };
       },
       onGoToControlTab: () => this.switchTab('control'),
-    });
-    this.battleView.bindCanvasTap(() => this.battleState);
-
-    this.customView = new CustomView(this.panelCustom, {
-      onChangeLoadout: (nextLoadout: Loadout) => {
-        this.save.loadout = nextLoadout;
-        persistSaveData(this.save);
-        if (this.battleState.phase !== 'running') {
-          this.resetBattleToReady();
-        }
-        this.customView.render(this.save.loadout, this.save.control);
+      onTapArena: (arenaX, arenaY) => {
+        trySelectEnemyAtPoint(this.battleState, arenaX, arenaY);
       },
     });
+
+    this.customView = new CustomView(
+      this.panelCustom,
+      this.save.loadout,
+      this.save.control,
+      {
+        onChangeLoadout: (nextLoadout: Loadout) => {
+          this.save.loadout = nextLoadout;
+          persistSaveData(this.save);
+          if (this.battleState.phase !== 'running') {
+            this.resetBattleToReady();
+          }
+          this.customView.render(this.save.loadout, this.save.control);
+        },
+      },
+    );
 
     this.controlView = new ControlView(
       this.panelControl,
@@ -298,6 +311,8 @@ class AppController {
         this.save.loadout,
         this.save.control.level,
       );
+    } else if (this.activeTab === 'custom') {
+      this.customView.tick(rawDt, this.save.loadout);
     } else if (this.activeTab === 'control') {
       this.controlView.tick(rawDt);
     }
