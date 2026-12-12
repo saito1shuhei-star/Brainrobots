@@ -14,6 +14,36 @@ export const WORLD_SCALE = 0.1;
 
 export type CameraMode = 'overview' | 'follow';
 
+export function computeOverviewCameraDistance(
+  aspect: number,
+  polarRad: number,
+  fovDeg: number,
+): number {
+  const halfW = ARENA_WIDTH * WORLD_SCALE * 0.5 + 2.2;
+  const halfD = ARENA_HEIGHT * WORLD_SCALE * 0.5 + 2.0;
+  const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
+  const tanHalfH = tanHalfV * Math.max(0.6, aspect);
+  const cosP = Math.cos(polarRad);
+  const sinP = Math.sin(polarRad);
+  const distV = halfD * (sinP / tanHalfV + cosP) * 0.96;
+  const distH = (halfW / tanHalfH + halfD * cosP) * 0.96;
+  return clamp(Math.max(distV, distH), 56, 112);
+}
+
+export function computePreviewCameraDistance(
+  aspect: number,
+  fovDeg: number,
+): number {
+  const fitRadius = 3.35;
+  const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
+  const tanHalfH = tanHalfV * Math.max(0.6, aspect);
+  return clamp(Math.max(fitRadius / tanHalfV, fitRadius / tanHalfH) * 0.88, 6.6, 13.0);
+}
+
+export function computeDryFireCameraScale(aspect: number): number {
+  return clamp(Math.max(1.0, 1.35 / Math.max(0.65, aspect)), 1.0, 1.65);
+}
+
 export function arenaToWorld(ax: number, ay: number): { x: number; z: number } {
   return {
     x: (ax - ARENA_WIDTH * 0.5) * WORLD_SCALE,
@@ -125,9 +155,9 @@ export class BattleRenderer3D {
 
   private cameraMode: CameraMode = 'overview';
   private camAzimuth = 0.0;
-  private camPolar = 0.74;
+  private camPolar = 0.78;
   private camZoom = 1.0;
-  private focusTarget = new THREE.Vector3(0, 0.8, 1.5);
+  private focusTarget = new THREE.Vector3(0, 0.8, 1.0);
 
   private activePointers = new Map<number, { x: number; y: number }>();
   private dragStartPos: { x: number; y: number } | null = null;
@@ -151,7 +181,7 @@ export class BattleRenderer3D {
     this.scene.background = new THREE.Color(0x070b10);
     this.scene.fog = new THREE.FogExp2(0x070b10, 0.0042);
 
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.5, 240);
+    this.camera = new THREE.PerspectiveCamera(44, 1, 0.5, 240);
     this.renderer = createSafeWebGLRenderer(webglCanvas);
 
     addStandardLights(this.scene);
@@ -411,14 +441,22 @@ export class BattleRenderer3D {
   private updateCamera(state: BattleState): void {
     const player = state.drones.find((d) => d.team === 'player');
     let desiredTargetX = 0;
-    let desiredTargetZ = 1.5;
-    let baseDist = 66;
+    let desiredTargetZ = 1.0;
+    let baseDist = computeOverviewCameraDistance(
+      this.camera.aspect,
+      this.camPolar,
+      this.camera.fov,
+    );
 
     if (this.cameraMode === 'follow' && player && player.alive) {
       const wp = arenaToWorld(player.x, player.y);
       desiredTargetX = wp.x * 0.85;
       desiredTargetZ = wp.z * 0.85 - 2.0;
-      baseDist = 33;
+      baseDist = clamp(
+        33 / Math.min(1, Math.max(0.72, this.camera.aspect * 0.82)),
+        31,
+        44,
+      );
     }
 
     this.focusTarget.x += (desiredTargetX - this.focusTarget.x) * 0.12;
@@ -627,7 +665,7 @@ export class BattleRenderer3D {
 
   public resetCamera(): void {
     this.camAzimuth = 0.0;
-    this.camPolar = 0.74;
+    this.camPolar = 0.78;
     this.camZoom = 1.0;
   }
 
@@ -635,7 +673,6 @@ export class BattleRenderer3D {
     this.syncCovers(state.mission);
     this.syncDrones(state);
     this.syncProjectilesAndParticles(state);
-    this.updateCamera(state);
 
     if (this.renderer) {
       const { width, height } = syncWebGLSize(
@@ -643,10 +680,12 @@ export class BattleRenderer3D {
         this.camera,
         this.webglCanvas,
       );
+      this.updateCamera(state);
       this.renderer.render(this.scene, this.camera);
       this.renderHudOverlay(state, width, height);
     } else {
       const rect = this.hudCanvas.getBoundingClientRect();
+      this.updateCamera(state);
       this.renderHudOverlay(
         state,
         Math.max(1, Math.floor(rect.width)),
@@ -778,7 +817,11 @@ export class CustomPreview3D {
       });
     }
 
-    const dist = 7.4;
+    if (this.renderer) {
+      syncWebGLSize(this.renderer, this.camera, this.canvas);
+    }
+
+    const dist = computePreviewCameraDistance(this.camera.aspect, this.camera.fov);
     const horiz = Math.cos(this.userPitch) * dist;
     this.camera.position.set(
       Math.cos(this.userAngle) * horiz,
@@ -788,7 +831,6 @@ export class CustomPreview3D {
     this.camera.lookAt(0, 1.35, 0);
 
     if (this.renderer) {
-      syncWebGLSize(this.renderer, this.camera, this.canvas);
       this.renderer.render(this.scene, this.camera);
     }
   }
@@ -876,6 +918,13 @@ export class DryFireBench3D {
 
     if (this.renderer) {
       syncWebGLSize(this.renderer, this.camera, this.webglCanvas);
+    }
+
+    const scale = computeDryFireCameraScale(this.camera.aspect);
+    this.camera.position.set(1.1 + 1.3 * scale, 1.25 + 3.15 * scale, 5.8 * scale);
+    this.camera.lookAt(1.1, 1.25, 0);
+
+    if (this.renderer) {
       this.renderer.render(this.scene, this.camera);
     }
 

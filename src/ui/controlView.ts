@@ -57,63 +57,10 @@ export class ControlView {
 
   private buildDom(): void {
     this.root.innerHTML = `
-      <div class="scroll-panel">
-        <section class="card">
+      <div class="split-layout">
+        <section class="split-left card control-bench-pane">
           <div class="section-head">
-            <h2>姿勢制御 AI 熟練度</h2>
-            <span class="lv-badge" data-role="lv-badge">Lv.1</span>
-          </div>
-          <div class="exp-row">
-            <div class="meter-track"><div class="meter-fill power" data-role="exp-fill"></div></div>
-            <span class="exp-text" data-role="exp-text">学習データ 0 / 60</span>
-          </div>
-          <div class="stats-grid compact" data-role="control-stats"></div>
-          <div class="control-actions">
-            <button type="button" class="primary-btn" data-action="level-up">制御モデルを学習</button>
-            <button type="button" class="secondary-btn" data-action="calibrate">
-              キャリブレーション訓練 (+30 EXP)
-            </button>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="section-head">
-            <h2>制御特性チューニング</h2>
-            <span class="tuning-readout" data-role="tuning-readout">均衡 (50)</span>
-          </div>
-          <div class="slider-labels">
-            <span>◀ 安定重視（反動抑制）</span>
-            <span>機動重視（高加速旋回）▶</span>
-          </div>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value="${this.currentControl.tuning}"
-            class="tuning-slider"
-            data-role="tuning-slider"
-            aria-label="安定と機動のチューニング"
-          />
-          <div class="preset-row">
-            <button type="button" class="preset-btn" data-preset="20">安定型 (20)</button>
-            <button type="button" class="preset-btn" data-preset="50">均衡型 (50)</button>
-            <button type="button" class="preset-btn" data-preset="80">機動型 (80)</button>
-          </div>
-          <div class="tradeoff-bars">
-            <div class="tradeoff-row">
-              <span>反動安定・減衰</span>
-              <div class="mini-track"><div class="mini-fill stab" data-role="stab-bar"></div></div>
-            </div>
-            <div class="tradeoff-row">
-              <span>推力・旋回応答</span>
-              <div class="mini-track"><div class="mini-fill warn" data-role="agi-bar"></div></div>
-            </div>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="section-head">
-            <h2>3D試射ベンチ（反動＆復帰確認）</h2>
+            <h2>3D試射ベンチ（反動＆復帰）</h2>
             <button type="button" class="mini-action-btn" data-action="dry-fire">3連射テスト</button>
           </div>
           <div class="dryfire-3d-wrap">
@@ -121,14 +68,69 @@ export class ControlView {
             <canvas class="dryfire-graph-canvas" data-role="dryfire-graph"></canvas>
           </div>
           <p class="hint-text">
-            3D機体のノーズ跳ね上がり・砲身後座・散布コーン開閉・RCS復帰速度をその場で確認できます。
+            3D機体のノーズ跳ね上がり・砲身後座・散布コーン開閉・RCS復帰速度を確認できます。
           </p>
         </section>
 
-        <section class="card reset-card">
-          <button type="button" class="danger-outline-btn" data-action="reset-save">
-            訓練データ初期化（Lv.1へ戻る）
-          </button>
+        <section class="split-right">
+          <div class="card">
+            <div class="section-head">
+              <h2>姿勢制御 AI 熟練度</h2>
+              <span class="lv-badge" data-role="lv-badge">Lv.1</span>
+            </div>
+            <div class="exp-row">
+              <div class="meter-track"><div class="meter-fill power" data-role="exp-fill"></div></div>
+              <span class="exp-text" data-role="exp-text">学習データ 0 / 60</span>
+            </div>
+            <div class="stats-grid compact" data-role="control-stats"></div>
+            <div class="control-actions">
+              <button type="button" class="primary-btn" data-action="level-up">制御モデルを学習</button>
+              <button type="button" class="secondary-btn" data-action="calibrate">
+                キャリブレーション訓練 (+30 EXP)
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-head">
+              <h2>制御特性チューニング</h2>
+              <span class="tuning-readout" data-role="tuning-readout">均衡 (50)</span>
+            </div>
+            <div class="slider-labels">
+              <span>◀ 安定重視（反動抑制）</span>
+              <span>機動重視（高加速旋回）▶</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value="${this.currentControl.tuning}"
+              class="tuning-slider"
+              data-role="tuning-slider"
+              aria-label="安定と機動のチューニング"
+            />
+            <div class="preset-row">
+              <button type="button" class="preset-btn" data-preset="20">安定型 (20)</button>
+              <button type="button" class="preset-btn" data-preset="50">均衡型 (50)</button>
+              <button type="button" class="preset-btn" data-preset="80">機動型 (80)</button>
+            </div>
+            <div class="tradeoff-bars">
+              <div class="tradeoff-row">
+                <span>反動安定・減衰</span>
+                <div class="mini-track"><div class="mini-fill stab" data-role="stab-bar"></div></div>
+              </div>
+              <div class="tradeoff-row">
+                <span>推力・旋回応答</span>
+                <div class="mini-track"><div class="mini-fill warn" data-role="agi-bar"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card reset-card">
+            <button type="button" class="danger-outline-btn" data-action="reset-save">
+              訓練データ初期化（Lv.1へ戻る）
+            </button>
+          </div>
         </section>
       </div>
     `;

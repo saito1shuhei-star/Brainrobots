@@ -55,7 +55,7 @@ export class BattleView {
   private buildDom(): void {
     this.root.innerHTML = `
       <div class="battle-layout">
-        <section class="telemetry-panel" aria-label="機体テレメトリ">
+        <aside class="telemetry-panel" aria-label="機体テレメトリ">
           <div class="telemetry-grid">
             <div class="meter-card">
               <div class="meter-head">
@@ -91,10 +91,10 @@ export class BattleView {
             </div>
           </div>
           <div class="telemetry-sub" data-role="sub-status">
-            <span>待機中</span>
-            <span>ドラッグ回転・ピンチ拡大・敵タップロック</span>
+            <div class="sub-line">待機中</div>
+            <div class="sub-line">命中 -- ・ 0.0s</div>
           </div>
-        </section>
+        </aside>
 
         <section class="arena-wrap">
           <canvas class="arena-canvas" data-role="arena-webgl"></canvas>
@@ -106,32 +106,35 @@ export class BattleView {
           <div class="arena-overlay" data-role="arena-overlay"></div>
         </section>
 
-        <section class="orders-panel" aria-label="自律戦術指示">
-          <div class="order-row">
-            <span class="order-label">距離</span>
-            <div class="order-group" data-group="range">
-              <button type="button" class="order-btn" data-order-range="close">近距離</button>
-              <button type="button" class="order-btn" data-order-range="mid">中距離</button>
-              <button type="button" class="order-btn" data-order-range="long">遠距離</button>
+        <aside class="orders-panel" aria-label="自律戦術指示">
+          <div class="orders-groups">
+            <div class="order-block">
+              <span class="order-label">交戦距離</span>
+              <div class="order-group" data-group="range">
+                <button type="button" class="order-btn" data-order-range="close">近距離</button>
+                <button type="button" class="order-btn" data-order-range="mid">中距離</button>
+                <button type="button" class="order-btn" data-order-range="long">遠距離</button>
+              </div>
+            </div>
+            <div class="order-block">
+              <span class="order-label">優先目標</span>
+              <div class="order-group" data-group="priority">
+                <button type="button" class="order-btn" data-order-priority="nearest">最接近</button>
+                <button type="button" class="order-btn" data-order-priority="lowestHp">低耐久</button>
+                <button type="button" class="order-btn" data-order-priority="highestThreat">高脅威</button>
+              </div>
+            </div>
+            <div class="order-block">
+              <span class="order-label">出力モード</span>
+              <div class="order-group" data-group="powerMode">
+                <button type="button" class="order-btn" data-order-power="normal">通常</button>
+                <button type="button" class="order-btn warn" data-order-power="overdrive">高出力</button>
+                <button type="button" class="order-btn cool" data-order-power="cooling">冷却</button>
+              </div>
             </div>
           </div>
-          <div class="order-row">
-            <span class="order-label">目標</span>
-            <div class="order-group" data-group="priority">
-              <button type="button" class="order-btn" data-order-priority="nearest">最接近</button>
-              <button type="button" class="order-btn" data-order-priority="lowestHp">低耐久</button>
-              <button type="button" class="order-btn" data-order-priority="highestThreat">高脅威</button>
-            </div>
-          </div>
-          <div class="order-row">
-            <span class="order-label">出力</span>
-            <div class="order-group" data-group="powerMode">
-              <button type="button" class="order-btn" data-order-power="normal">通常</button>
-              <button type="button" class="order-btn warn" data-order-power="overdrive">高出力</button>
-              <button type="button" class="order-btn cool" data-order-power="cooling">冷却</button>
-            </div>
-          </div>
-        </section>
+          <div class="orders-hint">ドラッグ回転・ピンチ拡大・敵タップロック</div>
+        </aside>
       </div>
     `;
 
@@ -241,11 +244,11 @@ export class BattleView {
       t.playerLowPower ? 'danger' : powerPct < 30 ? 'warn' : 'ok',
     );
 
-    const lockText = t.lockedTargetCallsign ? `照準: ${t.lockedTargetCallsign}` : '照準: 探索中';
+    const lockText = t.lockedTargetCallsign ? `照準:${t.lockedTargetCallsign}` : '探索中';
     const timeText = `${t.elapsed.toFixed(1)}s`;
     this.subStatusEl.innerHTML = `
-      <span>残敵 ${t.enemiesRemaining}/${t.enemiesTotal} ・ ${escapeHtml(lockText)}</span>
-      <span>命中率 ${t.playerAccuracy}% ・ ${timeText}</span>
+      <div class="sub-line">残敵 ${t.enemiesRemaining}/${t.enemiesTotal} ・ ${escapeHtml(lockText)}</div>
+      <div class="sub-line">命中 ${t.playerAccuracy}% ・ ${timeText}</div>
     `;
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-order-range]').forEach((b) => {

@@ -112,25 +112,39 @@ class AppController {
 
     root.innerHTML = `
       <div class="app-shell">
-        <header class="app-header">
+        <header class="top-bar">
           <div class="brand">
             <span class="brand-name">BRAINROBOTS</span>
-            <span class="brand-ver">Ver.0.2 3D</span>
+            <span class="brand-ver">v0.2 3D</span>
           </div>
+
+          <nav class="main-tabs" role="tablist">
+            <button type="button" class="main-tab active" data-tab="battle">戦闘</button>
+            <button type="button" class="main-tab" data-tab="custom">カスタム</button>
+            <button type="button" class="main-tab" data-tab="control">姿勢制御</button>
+          </nav>
+
           <div class="header-meta" data-role="header-meta"></div>
         </header>
-
-        <nav class="main-tabs" role="tablist">
-          <button type="button" class="main-tab active" data-tab="battle">戦闘</button>
-          <button type="button" class="main-tab" data-tab="custom">カスタム</button>
-          <button type="button" class="main-tab" data-tab="control">姿勢制御</button>
-        </nav>
 
         <main class="main-content">
           <div class="tab-panel active" data-panel="battle"></div>
           <div class="tab-panel" data-panel="custom"></div>
           <div class="tab-panel" data-panel="control"></div>
         </main>
+      </div>
+
+      <div class="portrait-guard" role="dialog" aria-modal="true" aria-label="画面向き案内">
+        <div class="portrait-card">
+          <svg class="portrait-icon" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <rect x="10" y="16" width="24" height="38" rx="4" stroke="currentColor" stroke-width="2.5" opacity="0.45" />
+            <rect x="20" y="26" width="34" height="22" rx="4" stroke="#22d3ee" stroke-width="2.5" />
+            <path d="M44 12c6 2 10 7 11 13" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round" />
+            <path d="M51 22l4 3.5 3.5-4" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <h2>横向きにしてプレイしてください</h2>
+          <p>BRAINROBOTS は横画面専用レイアウトです。端末を横に回転すると自動で開始します。</p>
+        </div>
       </div>
     `;
 
@@ -298,6 +312,12 @@ class AppController {
     }
     const rawDt = Math.min(0.08, (ts - this.lastFrameTs) / 1000);
     this.lastFrameTs = ts;
+
+    if (window.innerWidth < window.innerHeight) {
+      this.accumulator = 0;
+      requestAnimationFrame((nextTs) => this.loop(nextTs));
+      return;
+    }
 
     if (this.activeTab === 'battle') {
       this.accumulator += rawDt;

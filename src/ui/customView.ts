@@ -55,24 +55,29 @@ export class CustomView {
 
   private buildDom(): void {
     this.root.innerHTML = `
-      <div class="scroll-panel">
-        <section class="card preview-section">
+      <div class="split-layout">
+        <section class="split-left card custom-preview-pane">
           <div class="preview-3d-wrap">
             <canvas class="preview-3d-canvas" data-role="preview-3d"></canvas>
             <div class="preview-3d-hint">指ドラッグで360°回転</div>
           </div>
           <div class="preview-summary" data-role="preview-summary"></div>
-          <div class="stats-grid" data-role="stats-grid"></div>
         </section>
 
-        <section class="category-tabs" role="tablist" data-role="cat-tabs">
-          ${this.renderCatTab('frame', 'フレーム')}
-          ${this.renderCatTab('propulsion', '推進')}
-          ${this.renderCatTab('weapon', '武装')}
-          ${this.renderCatTab('thermal', '電池/冷却')}
-        </section>
+        <section class="split-right">
+          <div class="card stats-card">
+            <div class="stats-grid" data-role="stats-grid"></div>
+          </div>
 
-        <section class="parts-list" data-role="parts-list"></section>
+          <div class="category-tabs" role="tablist" data-role="cat-tabs">
+            ${this.renderCatTab('frame', 'フレーム')}
+            ${this.renderCatTab('propulsion', '推進')}
+            ${this.renderCatTab('weapon', '武装')}
+            ${this.renderCatTab('thermal', '電池/冷却')}
+          </div>
+
+          <div class="parts-list" data-role="parts-list"></div>
+        </section>
       </div>
     `;
 
