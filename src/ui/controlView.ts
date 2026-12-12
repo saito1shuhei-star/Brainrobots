@@ -9,6 +9,7 @@ import {
   CALIBRATION_EXP_GAIN,
   CALIBRATION_TOKEN_COST,
   computeStats,
+  FREE_TRAIN_EXP_GAIN,
   getExpForNextLevel,
   getTokensForNextLevel,
   MAX_CONTROL_LEVEL,
@@ -227,7 +228,7 @@ export class ControlView {
     const isMax = control.level >= MAX_CONTROL_LEVEL;
     const hasExp = control.exp >= nextExp;
     const hasRt = researchTokens >= nextTokens;
-    const canLevelUp = !isMax && hasExp && hasRt;
+    const canLevelUp = !isMax && (hasExp || hasRt);
     const expPct = isMax ? 100 : Math.min(100, (control.exp / Math.max(1, nextExp)) * 100);
 
     const stabilityPct = Math.round((100 - control.tuning) * 0.6 + 40);
@@ -249,23 +250,23 @@ export class ControlView {
     this.levelUpBtn.disabled = !canLevelUp;
     if (isMax) {
       this.levelUpBtn.textContent = '熟練度MAX';
-    } else if (canLevelUp) {
-      this.levelUpBtn.textContent = `Lv.${control.level + 1} へ学習 (-${nextTokens} RT)`;
-    } else if (!hasExp && !hasRt) {
-      this.levelUpBtn.textContent = `EXPあと${nextExp - control.exp} / 要${nextTokens}RT`;
-    } else if (!hasExp) {
-      this.levelUpBtn.textContent = `EXP不足 (あと${nextExp - control.exp} / 要${nextTokens}RT)`;
+    } else if (hasExp) {
+      this.levelUpBtn.textContent = `Lv.${control.level + 1} へレベルアップ (EXP消費)`;
+    } else if (hasRt) {
+      this.levelUpBtn.textContent = `Lv.${control.level + 1} へ即強化 (-${nextTokens} RT)`;
     } else {
-      this.levelUpBtn.textContent = `RT不足 (必要 ${nextTokens} RT)`;
+      this.levelUpBtn.textContent = `EXPあと${nextExp - control.exp} (下の試射訓練で獲得可)`;
     }
 
-    const canCalibrate = !isMax && researchTokens >= CALIBRATION_TOKEN_COST;
+    const canCalibrate = !isMax;
     this.calibrateBtn.disabled = !canCalibrate;
-    this.calibrateBtn.textContent = isMax
-      ? '熟練度MAX'
-      : researchTokens >= CALIBRATION_TOKEN_COST
-        ? `キャリブレーション (-${CALIBRATION_TOKEN_COST} RT / +${CALIBRATION_EXP_GAIN} EXP)`
-        : `キャリブレーション (RT不足: 要${CALIBRATION_TOKEN_COST} RT)`;
+    if (isMax) {
+      this.calibrateBtn.textContent = '熟練度MAX';
+    } else if (researchTokens >= CALIBRATION_TOKEN_COST) {
+      this.calibrateBtn.textContent = `集中訓練 (-${CALIBRATION_TOKEN_COST} RT / +${CALIBRATION_EXP_GAIN} EXP)`;
+    } else {
+      this.calibrateBtn.textContent = `無料試射訓練 (+${FREE_TRAIN_EXP_GAIN} EXP)`;
+    }
 
     this.tuningReadoutEl.textContent = `${this.getTuningLabel(control.tuning)} (${control.tuning})`;
     this.tuningSliderEl.value = String(control.tuning);

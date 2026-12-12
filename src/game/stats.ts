@@ -2,9 +2,10 @@ import { FRAMES, PROPULSIONS, THERMALS, WEAPONS } from '../data/parts';
 import type { ComputedStats, ControlProfile, Loadout } from './types';
 
 export const MAX_CONTROL_LEVEL = 10;
+export const FREE_TRAIN_EXP_GAIN = 25;
 export const CALIBRATION_TOKEN_COST = 1;
-export const CALIBRATION_EXP_GAIN = 50;
-export const LEVEL_UP_TOKEN_COSTS = [2, 3, 4, 5, 7, 9, 11, 14, 18] as const;
+export const CALIBRATION_EXP_GAIN = 80;
+export const LEVEL_UP_TOKEN_COSTS = [1, 1, 2, 2, 2, 3, 3, 3, 4] as const;
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -12,7 +13,7 @@ export function clamp(value: number, min: number, max: number): number {
 
 export function getExpForNextLevel(level: number): number {
   if (level >= MAX_CONTROL_LEVEL) return 0;
-  return Math.round(60 * Math.pow(1.38, level - 1));
+  return Math.round(50 * Math.pow(1.32, level - 1));
 }
 
 export function getTokensForNextLevel(level: number): number {

@@ -28,6 +28,7 @@ import {
   CALIBRATION_EXP_GAIN,
   CALIBRATION_TOKEN_COST,
   clamp,
+  FREE_TRAIN_EXP_GAIN,
   getExpForNextLevel,
   getTokensForNextLevel,
   MAX_CONTROL_LEVEL,
@@ -412,32 +413,33 @@ class AppController {
           const ctrl = this.save.control;
           const reqExp = getExpForNextLevel(ctrl.level);
           const reqTokens = getTokensForNextLevel(ctrl.level);
-          if (
-            ctrl.level < MAX_CONTROL_LEVEL &&
-            ctrl.exp >= reqExp &&
-            this.save.researchTokens >= reqTokens
-          ) {
+          if (ctrl.level >= MAX_CONTROL_LEVEL) return;
+          if (ctrl.exp >= reqExp) {
             ctrl.exp -= reqExp;
+            ctrl.level += 1;
+          } else if (this.save.researchTokens >= reqTokens) {
             this.save.researchTokens -= reqTokens;
             ctrl.level += 1;
-            persistSaveData(this.save);
-            this.sound.unlock();
-            this.sound.playUnlock();
-            this.syncAllViewsAfterProfileChange();
+          } else {
+            return;
           }
+          persistSaveData(this.save);
+          this.sound.unlock();
+          this.sound.playUnlock();
+          this.syncAllViewsAfterProfileChange();
         },
         onCalibrateTrain: () => {
-          if (
-            this.save.control.level < MAX_CONTROL_LEVEL &&
-            this.save.researchTokens >= CALIBRATION_TOKEN_COST
-          ) {
+          if (this.save.control.level >= MAX_CONTROL_LEVEL) return;
+          if (this.save.researchTokens >= CALIBRATION_TOKEN_COST) {
             this.save.researchTokens -= CALIBRATION_TOKEN_COST;
             this.save.control.exp += CALIBRATION_EXP_GAIN;
-            persistSaveData(this.save);
-            this.sound.unlock();
-            this.sound.playWeaponFire(this.save.loadout.weaponId, true);
-            this.syncAllViewsAfterProfileChange();
+          } else {
+            this.save.control.exp += FREE_TRAIN_EXP_GAIN;
           }
+          persistSaveData(this.save);
+          this.sound.unlock();
+          this.sound.playWeaponFire(this.save.loadout.weaponId, true);
+          this.syncAllViewsAfterProfileChange();
         },
         onChangeTuning: (tuning: number) => {
           this.save.control.tuning = clamp(Math.round(tuning), 0, 100);

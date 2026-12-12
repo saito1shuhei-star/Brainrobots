@@ -64,7 +64,7 @@ export class HomeView {
           <header class="home-topbar">
             <div class="brand">
               <span class="brand-name">BRAINROBOTS</span>
-              <span class="brand-ver">v0.6 MANUAL 3D</span>
+              <span class="brand-ver">v0.6.1</span>
             </div>
             <div class="home-topbar-right">
               <div class="home-meta" data-role="home-meta"></div>
@@ -141,8 +141,7 @@ export class HomeView {
     const reqRt = getTokensForNextLevel(ctrl.level);
     const canLvUp =
       ctrl.level < MAX_CONTROL_LEVEL &&
-      ctrl.exp >= reqExp &&
-      save.researchTokens >= reqRt;
+      (ctrl.exp >= reqExp || save.researchTokens >= reqRt);
 
     this.metaEl.innerHTML = `
       <span class="rt-pill">所持 ${save.researchTokens} RT</span>

@@ -411,6 +411,220 @@ body,
   backdrop-filter: blur(4px);
 }
 
+/* ミニマル戦闘 HUD（ごちゃつき排除） */
+.hud-top-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.hud-icon-btn {
+  pointer-events: auto;
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(8, 13, 18, 0.48);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+.hud-enemy-chip {
+  font-size: 11px;
+  font-weight: 800;
+  color: #e2e8f0;
+  background: rgba(8, 13, 18, 0.45);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.hud-slim-bars {
+  pointer-events: none;
+  align-self: flex-start;
+  margin-top: 6px;
+  margin-bottom: auto;
+  width: clamp(114px, 18vw, 152px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.slim-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.slim-bar-tag {
+  width: 18px;
+  font-size: 8.5px;
+  font-weight: 800;
+  color: rgba(203, 213, 225, 0.78);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.slim-track {
+  flex: 1;
+  height: 5px;
+  background: rgba(8, 13, 18, 0.56);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.slim-fill {
+  height: 100%;
+  transition: width 0.08s linear;
+}
+
+.slim-fill.hp {
+  background: #34d399;
+}
+
+.slim-fill.power {
+  background: #38bdf8;
+}
+
+.slim-fill.heat {
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+}
+
+.slim-bar-row.overheat .slim-bar-tag {
+  color: #f87171;
+}
+
+.slim-bar-num {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: rgba(241, 245, 249, 0.9);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  min-width: 24px;
+}
+
+.joystick-base.minimal {
+  width: clamp(84px, 21dvh, 114px);
+  height: clamp(84px, 21dvh, 114px);
+  opacity: 0.52;
+  transition: opacity 0.12s ease;
+}
+
+.joystick-base.minimal.active {
+  opacity: 0.95;
+}
+
+.action-cluster-minimal {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(8px, 1.6vw, 14px);
+}
+
+.round-fire-btn {
+  appearance: none;
+  width: clamp(72px, 19dvh, 96px);
+  height: clamp(72px, 19dvh, 96px);
+  border-radius: 50%;
+  border: 2px solid rgba(251, 113, 133, 0.75);
+  background: rgba(190, 18, 60, 0.62);
+  color: #fff1f2;
+  font-size: clamp(12px, 1.8vw, 15px);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+  touch-action: none;
+  backdrop-filter: blur(4px);
+}
+
+.round-fire-btn.firing {
+  transform: scale(0.94);
+  border-color: #fde047;
+  background: rgba(234, 88, 12, 0.85);
+}
+
+.round-boost-btn {
+  appearance: none;
+  width: clamp(54px, 14dvh, 70px);
+  height: clamp(54px, 14dvh, 70px);
+  border-radius: 50%;
+  border: 1.5px solid rgba(245, 158, 11, 0.65);
+  background: rgba(15, 23, 34, 0.55);
+  color: #fde68a;
+  font-size: clamp(9.5px, 1.3vw, 11px);
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+  touch-action: none;
+  backdrop-filter: blur(4px);
+}
+
+.round-boost-btn.active {
+  background: rgba(245, 158, 11, 0.52);
+  border-color: #fbbf24;
+}
+
+.round-od-btn {
+  position: relative;
+  appearance: none;
+  width: clamp(46px, 12dvh, 58px);
+  height: clamp(46px, 12dvh, 58px);
+  border-radius: 50%;
+  border: 1.5px solid rgba(56, 189, 248, 0.4);
+  background: rgba(8, 13, 18, 0.55);
+  color: #94a3b8;
+  font-size: 9.5px;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+.round-od-btn:disabled {
+  cursor: default;
+}
+
+.round-od-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0%;
+  background: rgba(34, 211, 238, 0.45);
+  pointer-events: none;
+}
+
+.round-od-label {
+  position: relative;
+  z-index: 1;
+}
+
+.round-od-btn.ready {
+  border-color: #38bdf8;
+  color: #f8fafc;
+  animation: odPulse 1.05s infinite ease-in-out;
+}
+
+.round-od-btn.ready .round-od-fill {
+  background: linear-gradient(0deg, rgba(8, 145, 178, 0.9), rgba(245, 158, 11, 0.85));
+}
+
+.round-od-btn.active {
+  border-color: #67e8f9;
+  color: #ecfeff;
+}
+
+.pause-settings-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
 .osd-meters-compact {
   pointer-events: none;
   align-self: flex-start;

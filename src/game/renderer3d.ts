@@ -1317,32 +1317,20 @@ export class BattleRenderer3D {
     width: number,
     height: number,
   ): void {
-    const size = Math.round(clamp(Math.min(width, height) * 0.23, 76, 114));
-    const rx = width - size - 12;
-    const ry = Math.max(46, Math.round(height * 0.12));
+    const size = Math.round(clamp(Math.min(width, height) * 0.19, 64, 88));
+    const rx = width - size - 10;
+    const ry = 44;
     const scaleX = size / ARENA_WIDTH;
     const scaleY = size / ARENA_HEIGHT;
 
     ctx.save();
-    // レーダー背景パネル
-    ctx.fillStyle = 'rgba(7, 13, 21, 0.72)';
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.42)';
-    ctx.lineWidth = 1.2;
+    ctx.fillStyle = 'rgba(7, 13, 21, 0.48)';
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+    ctx.lineWidth = 1;
     ctx.fillRect(rx, ry, size, size);
     ctx.strokeRect(rx + 0.5, ry + 0.5, size - 1, size - 1);
 
-    // 十字グリッド
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.14)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(rx + size * 0.5, ry);
-    ctx.lineTo(rx + size * 0.5, ry + size);
-    ctx.moveTo(rx, ry + size * 0.5);
-    ctx.lineTo(rx + size, ry + size * 0.5);
-    ctx.stroke();
-
-    // 遮蔽物
-    ctx.fillStyle = 'rgba(100, 116, 139, 0.55)';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
     for (const c of state.mission.covers) {
       ctx.fillRect(
         rx + c.x * scaleX,
@@ -1352,17 +1340,15 @@ export class BattleRenderer3D {
       );
     }
 
-    // 飛来ミサイル
     ctx.fillStyle = '#fb923c';
     for (const p of state.projectiles) {
       if (p.kind !== 'missile') continue;
-      ctx.fillRect(rx + p.x * scaleX - 1, ry + p.y * scaleY - 1, 2.5, 2.5);
+      ctx.fillRect(rx + p.x * scaleX - 1, ry + p.y * scaleY - 1, 2, 2);
     }
 
     const player = state.drones.find((d) => d.team === 'player');
     const lockedId = player?.targetId ?? null;
 
-    // 敵機ドット
     for (const d of state.drones) {
       if (!d.alive || d.team !== 'enemy') continue;
       const ex = rx + d.x * scaleX;
@@ -1370,38 +1356,25 @@ export class BattleRenderer3D {
       const isLocked = d.id === lockedId;
       ctx.fillStyle = isLocked ? '#fde047' : '#fb7185';
       ctx.beginPath();
-      ctx.arc(ex, ey, isLocked ? 3.2 : 2.5, 0, Math.PI * 2);
+      ctx.arc(ex, ey, isLocked ? 2.8 : 2.2, 0, Math.PI * 2);
       ctx.fill();
-      if (isLocked) {
-        ctx.strokeStyle = '#22d3ee';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(ex, ey, 5.5, 0, Math.PI * 2);
-        ctx.stroke();
-      }
     }
 
-    // 自機＋視界コーン
     if (player && player.alive) {
       const px = rx + player.x * scaleX;
       const py = ry + player.y * scaleY;
-      ctx.fillStyle = 'rgba(34, 211, 238, 0.16)';
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.14)';
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.arc(px, py, size * 0.28, player.angle - 0.52, player.angle + 0.52);
+      ctx.arc(px, py, size * 0.28, player.angle - 0.5, player.angle + 0.5);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = '#22d3ee';
       ctx.beginPath();
-      ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+      ctx.arc(px, py, 2.6, 0, Math.PI * 2);
       ctx.fill();
     }
-
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
-    ctx.font = 'bold 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('RADAR 140m', rx + 4, ry + 10);
     ctx.restore();
   }
 
@@ -1618,14 +1591,14 @@ export class BattleRenderer3D {
       const distM = Math.max(1, Math.round(distUnits * WORLD_SCALE));
 
       if (proj.onScreen) {
-        const boxHalf = clamp(460 / Math.max(14, distUnits * WORLD_SCALE + 6), 13, 36);
-        const cornerLen = Math.max(5, boxHalf * 0.45);
+        const boxHalf = clamp(420 / Math.max(16, distUnits * WORLD_SCALE + 6), 11, 30);
+        const cornerLen = Math.max(4, boxHalf * 0.38);
         const ex = proj.sx;
         const ey = proj.sy;
 
         ctx.save();
-        ctx.strokeStyle = isLocked ? '#22d3ee' : 'rgba(251, 113, 133, 0.82)';
-        ctx.lineWidth = isLocked ? 1.8 : 1.2;
+        ctx.strokeStyle = isLocked ? 'rgba(34, 211, 238, 0.85)' : 'rgba(251, 113, 133, 0.65)';
+        ctx.lineWidth = isLocked ? 1.5 : 1.0;
         ctx.beginPath();
         ctx.moveTo(ex - boxHalf, ey - boxHalf + cornerLen);
         ctx.lineTo(ex - boxHalf, ey - boxHalf);
@@ -1641,29 +1614,19 @@ export class BattleRenderer3D {
         ctx.lineTo(ex + boxHalf, ey + boxHalf - cornerLen);
         ctx.stroke();
 
-        ctx.fillStyle = isLocked ? '#67e8f9' : '#fda4af';
-        ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = isLocked ? '#a5f3fc' : 'rgba(253, 164, 175, 0.85)';
+        ctx.font = 'bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(
-          `${isLocked ? 'LOCK ' : ''}${enemy.callsign} ${distM}m`,
-          ex,
-          ey - boxHalf - 5,
-        );
+        ctx.fillText(`${distM}m`, ex, ey - boxHalf - 4);
 
-        const barW = Math.max(30, boxHalf * 2);
+        const barW = Math.max(26, boxHalf * 1.8);
         const bx = ex - barW * 0.5;
         const by = ey + boxHalf + 4;
         const hpRatio = clamp(enemy.hp / enemy.maxHp, 0, 1);
-        ctx.fillStyle = 'rgba(8, 13, 18, 0.85)';
-        ctx.fillRect(bx, by, barW, 4);
+        ctx.fillStyle = 'rgba(8, 13, 18, 0.72)';
+        ctx.fillRect(bx, by, barW, 3);
         ctx.fillStyle = '#fb7185';
-        ctx.fillRect(bx, by, barW * hpRatio, 4);
-
-        const stabRatio = clamp(enemy.stability / 100, 0, 1);
-        ctx.fillStyle = 'rgba(8, 13, 18, 0.85)';
-        ctx.fillRect(bx, by + 5, barW, 2);
-        ctx.fillStyle = enemy.stability >= 70 ? '#22d3ee' : '#f59e0b';
-        ctx.fillRect(bx, by + 5, barW * stabRatio, 2);
+        ctx.fillRect(bx, by, barW * hpRatio, 3);
         ctx.restore();
 
         if (isLocked) {
@@ -1692,21 +1655,14 @@ export class BattleRenderer3D {
         ctx.save();
         ctx.translate(mx, my);
         ctx.rotate(ang);
-        ctx.fillStyle = isLocked ? '#22d3ee' : 'rgba(251, 113, 133, 0.85)';
+        ctx.fillStyle = isLocked ? 'rgba(34, 211, 238, 0.85)' : 'rgba(251, 113, 133, 0.65)';
         ctx.beginPath();
-        ctx.moveTo(8, 0);
-        ctx.lineTo(-5, -5);
+        ctx.moveTo(7, 0);
+        ctx.lineTo(-4, -4);
         ctx.lineTo(-2, 0);
-        ctx.lineTo(-5, 5);
+        ctx.lineTo(-4, 4);
         ctx.closePath();
         ctx.fill();
-        ctx.restore();
-
-        ctx.save();
-        ctx.fillStyle = isLocked ? '#67e8f9' : '#fda4af';
-        ctx.font = 'bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(`${enemy.callsign} ${distM}m`, mx, my + (uy > 0 ? -10 : 16));
         ctx.restore();
       }
     }
@@ -1716,7 +1672,7 @@ export class BattleRenderer3D {
     ctx: CanvasRenderingContext2D,
     state: BattleState,
     player: DroneEntity,
-    pose: FpvCameraPose,
+    _pose: FpvCameraPose,
     width: number,
     height: number,
   ): void {
@@ -1727,58 +1683,47 @@ export class BattleRenderer3D {
     const isBoosting = player.boostIntensity > 0.25;
     const heatRatio = player.heat / Math.max(1, player.stats.heatCapacity);
 
-    // 1. 通常ビネット
-    const grad = ctx.createRadialGradient(cx, cy, minDim * 0.34, cx, cy, Math.hypot(cx, cy));
-    grad.addColorStop(0, 'rgba(4, 7, 10, 0)');
-    grad.addColorStop(1, isOverdrive ? 'rgba(6, 54, 74, 0.34)' : 'rgba(2, 6, 12, 0.32)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-
-    // 1b. 被弾赤ビネット＋グリッチ
+    // 1. 被弾赤ビネット＋グリッチ（被弾時のみ）
     if (state.playerDamageFlash > 0) {
       const dmgAlpha = clamp(state.playerDamageFlash / 0.35, 0, 1);
-      const redGrad = ctx.createRadialGradient(cx, cy, minDim * 0.25, cx, cy, Math.hypot(cx, cy));
+      const redGrad = ctx.createRadialGradient(cx, cy, minDim * 0.28, cx, cy, Math.hypot(cx, cy));
       redGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
-      redGrad.addColorStop(1, `rgba(239, 68, 68, ${(0.44 * dmgAlpha).toFixed(3)})`);
+      redGrad.addColorStop(1, `rgba(239, 68, 68, ${(0.4 * dmgAlpha).toFixed(3)})`);
       ctx.fillStyle = redGrad;
       ctx.fillRect(0, 0, width, height);
 
       ctx.save();
-      const bars = Math.ceil(4 * dmgAlpha);
+      const bars = Math.ceil(3 * dmgAlpha);
       for (let i = 0; i < bars; i++) {
         const gy = ((Math.sin(state.elapsed * 97 + i * 19.3) * 0.5 + 0.5) * height) | 0;
-        const gh = 2 + (i % 3);
-        ctx.fillStyle =
-          i % 2 === 0
-            ? `rgba(239, 68, 68, ${(0.28 * dmgAlpha).toFixed(3)})`
-            : `rgba(56, 189, 248, ${(0.22 * dmgAlpha).toFixed(3)})`;
-        ctx.fillRect(0, gy, width, gh);
+        ctx.fillStyle = `rgba(239, 68, 68, ${(0.22 * dmgAlpha).toFixed(3)})`;
+        ctx.fillRect(0, gy, width, 2);
       }
       ctx.restore();
     }
 
-    // 1c. 過熱サーマル警告枠
-    if (player.overheated || heatRatio >= 0.82) {
+    // 2. 過熱警告エッジ（過熱・危険時のみ）
+    if (player.overheated || heatRatio >= 0.85) {
       const pulse = 0.45 + Math.sin(state.elapsed * 14) * 0.35;
       ctx.save();
       ctx.strokeStyle = player.overheated
-        ? `rgba(239, 68, 68, ${(0.72 * pulse).toFixed(3)})`
-        : `rgba(245, 158, 11, ${(0.55 * pulse).toFixed(3)})`;
-      ctx.lineWidth = player.overheated ? 3.5 : 2.2;
-      ctx.strokeRect(4, 4, width - 8, height - 8);
+        ? `rgba(239, 68, 68, ${(0.65 * pulse).toFixed(3)})`
+        : `rgba(245, 158, 11, ${(0.45 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(3, 3, width - 6, height - 6);
       ctx.restore();
     }
 
-    // 1d. ブースト / オーバードライブ放射スピードライン
+    // 3. ブースト／オーバードライブ時の微細スピードライン
     if (isOverdrive || isBoosting) {
       ctx.save();
       ctx.strokeStyle = isOverdrive
-        ? 'rgba(34, 211, 238, 0.26)'
-        : 'rgba(245, 158, 11, 0.2)';
-      ctx.lineWidth = 1.2;
-      for (let i = 0; i < 12; i++) {
-        const ang = (i / 12) * Math.PI * 2 + Math.sin(state.elapsed * 2) * 0.03;
-        const r0 = minDim * 0.42;
+        ? 'rgba(34, 211, 238, 0.22)'
+        : 'rgba(245, 158, 11, 0.16)';
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i < 10; i++) {
+        const ang = (i / 10) * Math.PI * 2;
+        const r0 = minDim * 0.44;
         const r1 = Math.hypot(cx, cy);
         ctx.beginPath();
         ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
@@ -1786,133 +1731,54 @@ export class BattleRenderer3D {
         ctx.stroke();
       }
       if (isOverdrive) {
-        const odRatio = clamp(state.overdriveActiveTimer / Math.max(0.1, state.overdriveDuration), 0, 1);
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
         ctx.lineWidth = 2;
-        ctx.strokeRect(3, 3, width - 6, height - 6);
-        const barW = Math.min(200, width * 0.34);
-        const bx = cx - barW * 0.5;
-        const by = Math.max(44, height * 0.12);
-        ctx.fillStyle = 'rgba(8, 13, 18, 0.72)';
-        ctx.fillRect(bx, by, barW, 5);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(bx, by, barW * odRatio, 5);
-        ctx.fillStyle = '#67e8f9';
-        ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(`⚡ OVERDRIVE ACTIVE // ${state.overdriveActiveTimer.toFixed(1)}s`, cx, by - 4);
+        ctx.strokeRect(2, 2, width - 4, height - 4);
       }
       ctx.restore();
     }
 
-    // 2. 上部中央 CAM-01 テレメトリ
-    const padY = Math.max(10, height * 0.04);
-    const speedM = (Math.hypot(player.vx, player.vy) * WORLD_SCALE).toFixed(1);
-    const hdgDeg = ((Math.round(THREE.MathUtils.radToDeg(pose.yaw)) % 360) + 360) % 360;
-    const gimbalPct = Math.round((1 - pose.gimbalFactor) * 100);
-    const camHeader = this.currentOrbital
-      ? 'MANUAL PILOT // ORBITAL FPV'
-      : 'MANUAL PILOT // FPV LIVE';
-    ctx.save();
-    ctx.fillStyle = isOverdrive ? '#67e8f9' : 'rgba(226, 232, 240, 0.85)';
-    ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(camHeader, cx + 4, padY + 10);
-    ctx.fillStyle = player.overheated ? '#ef4444' : isBoosting ? '#f59e0b' : '#34d399';
-    ctx.beginPath();
-    ctx.arc(cx - 78, padY + 6.5, 2.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.86)';
-    ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const envTag = this.currentOrbital ? '  ZERO-G' : '';
-    ctx.fillText(
-      `HDG ${String(hdgDeg).padStart(3, '0')}°  SPD ${speedM}m/s  STAB ${Math.round(player.stability)}%  FBW ${gimbalPct}%${envTag}`,
-      cx,
-      padY + 23,
-    );
-    ctx.restore();
-
-    // 3. 人工水平線＆ピッチラダー
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-pose.roll);
-    const pitchPx = pose.pitch * height * 0.54;
-    const gap = Math.max(24, minDim * 0.068);
-    const span = Math.max(58, minDim * 0.165);
-
-    ctx.strokeStyle = isOverdrive
-      ? 'rgba(103, 232, 249, 0.5)'
-      : 'rgba(34, 211, 238, 0.3)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(-span, pitchPx);
-    ctx.lineTo(-gap, pitchPx);
-    ctx.moveTo(-gap, pitchPx);
-    ctx.lineTo(-gap, pitchPx + 4);
-    ctx.moveTo(gap, pitchPx);
-    ctx.lineTo(span, pitchPx);
-    ctx.moveTo(gap, pitchPx);
-    ctx.lineTo(gap, pitchPx + 4);
-    const step10 = height * 0.095;
-    for (const sign of [-1, 1]) {
-      const ly = pitchPx + sign * step10;
-      const tickSpan = span * 0.62;
-      const tickGap = gap * 1.15;
-      ctx.moveTo(-tickSpan, ly);
-      ctx.lineTo(-tickGap, ly);
-      ctx.moveTo(tickGap, ly);
-      ctx.lineTo(tickSpan, ly);
-    }
-    ctx.stroke();
-    ctx.restore();
-
-    // 4. 中央レティクル & 散布インジケータリング & ヒットマーカー
+    // 4. すっきりした中央クロスヘア＆散布リング（姿勢安定度を視覚表現）
     const spreadRad = getEffectiveSpreadRad(player) * (isOverdrive ? 0.45 : 1.0);
-    const bloomRadius = clamp(12 + spreadRad * 110 + player.recoilAnim * 10, 12, 54);
+    const bloomRadius = clamp(11 + spreadRad * 95 + player.recoilAnim * 8, 11, 46);
     const reticleColor = isOverdrive
-      ? 'rgba(103, 232, 249, 0.95)'
+      ? 'rgba(103, 232, 249, 0.92)'
       : player.stability >= 70
-        ? 'rgba(34, 211, 238, 0.88)'
+        ? 'rgba(34, 211, 238, 0.78)'
         : player.stability >= 45
-          ? 'rgba(245, 158, 11, 0.9)'
-          : 'rgba(239, 68, 68, 0.92)';
+          ? 'rgba(245, 158, 11, 0.85)'
+          : 'rgba(239, 68, 68, 0.9)';
 
     ctx.save();
     ctx.strokeStyle = reticleColor;
-    ctx.lineWidth = isOverdrive ? 1.6 : 1.35;
-    ctx.setLineDash(isOverdrive ? [] : [4, 4]);
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(cx, cy, bloomRadius, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.setLineDash([]);
 
-    ctx.strokeStyle = player.muzzleFlash > 0 ? '#fde68a' : 'rgba(226, 232, 240, 0.9)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = player.muzzleFlash > 0 ? '#fde68a' : 'rgba(241, 245, 249, 0.85)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(cx - 11, cy);
-    ctx.lineTo(cx - 4, cy);
-    ctx.moveTo(cx + 4, cy);
-    ctx.lineTo(cx + 11, cy);
-    ctx.moveTo(cx, cy - 11);
-    ctx.lineTo(cx, cy - 4);
-    ctx.moveTo(cx, cy + 4);
-    ctx.lineTo(cx, cy + 11);
+    ctx.moveTo(cx - 8, cy);
+    ctx.lineTo(cx - 3, cy);
+    ctx.moveTo(cx + 3, cy);
+    ctx.lineTo(cx + 8, cy);
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx, cy - 3);
+    ctx.moveTo(cx, cy + 3);
+    ctx.lineTo(cx, cy + 8);
     ctx.stroke();
 
     ctx.fillStyle = player.muzzleFlash > 0 ? '#fde68a' : '#22d3ee';
     ctx.beginPath();
-    ctx.arc(cx, cy, 2.0, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 1.6, 0, Math.PI * 2);
     ctx.fill();
 
-    if (player.overheated || player.lowPower) {
+    if (player.overheated) {
       ctx.fillStyle = '#ef4444';
       ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(
-        player.overheated ? 'THERMAL CRITICAL // 過熱制限' : 'WARN // LOW POWER',
-        cx,
-        cy + bloomRadius + 16,
-      );
+      ctx.fillText('OVERHEAT', cx, cy + bloomRadius + 14);
     }
     ctx.restore();
 
