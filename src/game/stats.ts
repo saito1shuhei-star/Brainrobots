@@ -2,6 +2,9 @@ import { FRAMES, PROPULSIONS, THERMALS, WEAPONS } from '../data/parts';
 import type { ComputedStats, ControlProfile, Loadout } from './types';
 
 export const MAX_CONTROL_LEVEL = 10;
+export const CALIBRATION_TOKEN_COST = 1;
+export const CALIBRATION_EXP_GAIN = 50;
+export const LEVEL_UP_TOKEN_COSTS = [2, 3, 4, 5, 7, 9, 11, 14, 18] as const;
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -10,6 +13,11 @@ export function clamp(value: number, min: number, max: number): number {
 export function getExpForNextLevel(level: number): number {
   if (level >= MAX_CONTROL_LEVEL) return 0;
   return Math.round(60 * Math.pow(1.38, level - 1));
+}
+
+export function getTokensForNextLevel(level: number): number {
+  if (level >= MAX_CONTROL_LEVEL) return 0;
+  return LEVEL_UP_TOKEN_COSTS[clamp(level - 1, 0, LEVEL_UP_TOKEN_COSTS.length - 1)];
 }
 
 export function computeStats(loadout: Loadout, control: ControlProfile): ComputedStats {
@@ -26,35 +34,45 @@ export function computeStats(loadout: Loadout, control: ControlProfile): Compute
   const skillNorm = (level - 1) / (MAX_CONTROL_LEVEL - 1); // 0..1
 
   // 安定↔機動トレードオフ
-  // 機動寄り(1.0): 推力/速度/旋回が最大 +28%、安定寄り(0.0): -18%
   const agilityFactor = 0.82 + tuningNorm * 0.46;
-  // 安定寄りほど姿勢減衰が高く、機動寄りほど減衰が下がって揺れやすい
   const dampingFactor = 1.24 - tuningNorm * 0.44 + skillNorm * 0.22;
 
-  // 反動フィードフォワード補正率: Lv.1=10% → Lv.10=68% + フレーム/RCSボーナス
+  // 反動フィードフォワード補正率: Lv.1=10% → Lv.10=68% + フレーム/RCS/フライホイールボーナス
   const baseMitigation = 0.1 + skillNorm * 0.58;
+  const thermalStability = thermal.stabilityBonus ?? 0;
   const recoilMitigation = clamp(
-    baseMitigation + frame.stabilityBonus * 0.65 + propulsion.rcsStabilityBonus * 0.55,
+    baseMitigation +
+      frame.stabilityBonus * 0.65 +
+      propulsion.rcsStabilityBonus * 0.55 +
+      thermalStability * 0.55,
     0.05,
-    0.85,
+    0.88,
   );
 
   // 姿勢安定度の自然復帰速度 (%/sec)
   const stabilityRecoveryRate =
-    (11.5 + skillNorm * 17.5 + propulsion.rcsStabilityBonus * 34) * (1.16 - tuningNorm * 0.32);
+    (11.5 +
+      skillNorm * 17.5 +
+      propulsion.rcsStabilityBonus * 34 +
+      thermalStability * 28) *
+    (1.16 - tuningNorm * 0.32);
 
   // 2Dアリーナ px/s^2 スケール調整
   const thrustAccel = (propulsion.thrust / totalMass) * 1.85 * agilityFactor;
   const turnAccel = (propulsion.torque / inertia) * 2.4 * (0.86 + tuningNorm * 0.38);
-  const maxSpeed = clamp(thrustAccel / 1.72, 76, 225);
+  const maxSpeed = clamp(thrustAccel / 1.72, 76, 238);
 
   const powerRegen = thermal.powerRegen + propulsion.powerAuxRegen;
+  const coolingRate = thermal.coolingRate + (frame.coolingBonus ?? 0);
   const tuningRecoilMult = 0.78 + tuningNorm * 0.48;
-  const recoilImpactEstimate = clamp(
-    (weapon.recoilTorque / inertia) * 1.15 * (1 - recoilMitigation) * tuningRecoilMult,
-    1.2,
-    48,
-  );
+  const recoilImpactEstimate =
+    weapon.recoilTorque === 0
+      ? 0
+      : clamp(
+          (weapon.recoilTorque / inertia) * 1.15 * (1 - recoilMitigation) * tuningRecoilMult,
+          1.2,
+          48,
+        );
 
   return {
     totalMass,
@@ -67,7 +85,7 @@ export function computeStats(loadout: Loadout, control: ControlProfile): Compute
     maxPower: thermal.maxPower,
     powerRegen,
     heatCapacity: thermal.heatCapacity,
-    coolingRate: thermal.coolingRate,
+    coolingRate,
     controlSkillFactor: skillNorm,
     recoilMitigation,
     dampingFactor,
@@ -77,6 +95,8 @@ export function computeStats(loadout: Loadout, control: ControlProfile): Compute
     powerDrawMove: propulsion.powerDrawMove,
     heatMove: propulsion.heatMove,
     overheatRecoveryRatio: thermal.overheatRecoveryRatio,
+    evasionSpreadPenalty: frame.evasionSpreadPenalty ?? 0,
+    moveStabilityPenalty: propulsion.moveStabilityPenalty ?? 0,
     frameRadius: frame.radius,
     frameShape: frame.shape,
   };

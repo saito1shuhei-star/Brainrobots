@@ -148,8 +148,15 @@ export function buildDroneModel3D(
   const thermalMaterials: THREE.MeshStandardMaterial[] = [];
 
   // 接地影ディスク（シャドウマップ不要で超軽量）
-  const shadowRadius =
-    loadout.frameId === 'cfrp_light' ? 1.55 : loadout.frameId === 'sic_heavy' ? 2.15 : 1.8;
+  const shadowRadiusMap: Record<Loadout['frameId'], number> = {
+    stealth_comp: 1.38,
+    cfrp_light: 1.55,
+    alli_std: 1.8,
+    gyro_frame: 1.92,
+    orbital_ti: 1.98,
+    sic_heavy: 2.15,
+  };
+  const shadowRadius = shadowRadiusMap[loadout.frameId];
   const shadowGeo = new THREE.CircleGeometry(shadowRadius, 16);
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -211,6 +218,73 @@ export function buildDroneModel3D(
     const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 1.05), accentMat);
     visor.position.set(1.52, 0.26, 0);
     bodyGroup.add(visor);
+  } else if (loadout.frameId === 'stealth_comp') {
+    // 鋭角マット黒ステルス楔形ボディ
+    const stealthMat = makeMat(isPlayer ? 0x0f172a : 0x2b1018, {
+      roughness: 0.72,
+      metalness: 0.25,
+    });
+    bodyMaterials.push(stealthMat);
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.36, 0.84), stealthMat);
+    bodyGroup.add(spine);
+
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.45, 3), stealthMat);
+    nose.rotation.z = -Math.PI / 2;
+    nose.rotation.x = Math.PI / 6;
+    nose.position.set(1.55, 0, 0);
+    bodyGroup.add(nose);
+
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.14, 0.76), armorMat);
+      wing.position.set(-0.2, 0, side * 0.75);
+      wing.rotation.y = side * -0.42;
+      bodyGroup.add(wing);
+    }
+
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.44), accentMat);
+    slit.position.set(1.38, 0.16, 0);
+    bodyGroup.add(slit);
+  } else if (loadout.frameId === 'gyro_frame') {
+    // 外周ジンバルリング付きジャイロ安定フレーム
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.12, 0.72, 8), hullMat);
+    bodyGroup.add(core);
+
+    const gyroRing = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.14, 6, 16), lightMetalMat);
+    gyroRing.rotation.x = Math.PI / 2;
+    bodyGroup.add(gyroRing);
+
+    const innerGymbal = new THREE.Mesh(new THREE.TorusGeometry(1.24, 0.08, 6, 12), accentMat);
+    innerGymbal.rotation.x = Math.PI / 2;
+    innerGymbal.position.y = 0.24;
+    bodyGroup.add(innerGymbal);
+
+    const frontMount = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.44, 0.86), armorMat);
+    frontMount.position.set(0.95, 0.05, 0);
+    bodyGroup.add(frontMount);
+  } else if (loadout.frameId === 'orbital_ti') {
+    // 銀チタン格子＋側面放熱パネルの上位汎用機
+    const tiMat = makeMat(isPlayer ? 0x64748b : 0x7c3b46, {
+      roughness: 0.32,
+      metalness: 0.72,
+    });
+    bodyMaterials.push(tiMat);
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(1.26, 1.36, 0.76, 6), tiMat);
+    bodyGroup.add(core);
+
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.54, 1.24), armorMat);
+    nose.position.set(0.95, 0.04, 0);
+    bodyGroup.add(nose);
+
+    for (const side of [-1, 1]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.48, 0.2), accentMat);
+      panel.position.set(-0.15, 0.12, side * 1.38);
+      panel.rotation.x = side * -0.3;
+      bodyGroup.add(panel);
+    }
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.88), accentMat);
+    visor.position.set(1.48, 0.16, 0);
+    bodyGroup.add(visor);
   } else {
     // Al-Li 汎用6角標準フレーム
     const core = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.28, 0.68, 6), hullMat);
@@ -236,7 +310,13 @@ export function buildDroneModel3D(
   const rcsLeftPlumes: THREE.Mesh[] = [];
   const rcsRightPlumes: THREE.Mesh[] = [];
   const plumeColor =
-    loadout.propulsionId === 'micro_turbine' ? 0xf59e0b : accentColor;
+    loadout.propulsionId === 'micro_turbine'
+      ? 0xf59e0b
+      : loadout.propulsionId === 'pulse_det'
+        ? 0xf97316
+        : loadout.propulsionId === 'ion_grid'
+          ? 0x38bdf8
+          : accentColor;
 
   if (loadout.propulsionId === 'ducted_quad') {
     const coords: [number, number][] = [
@@ -289,7 +369,7 @@ export function buildDroneModel3D(
         else rcsRightPlumes.push(rcs);
       }
     }
-  } else {
+  } else if (loadout.propulsionId === 'micro_turbine') {
     // micro_turbine
     for (const side of [-1, 1]) {
       const turbine = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.46, 1.75, 8), metalMat);
@@ -305,6 +385,85 @@ export function buildDroneModel3D(
       burnerGlow.rotation.z = Math.PI / 2;
       burnerGlow.position.set(-1.32, 0.15, side * 1.24);
       bodyGroup.add(turbine, intakeRing, burnerGlow);
+
+      const plume = makePlumeMesh(0xf59e0b, 0.28, 1.45);
+      plume.position.set(-1.42, 0.15, side * 1.24);
+      bodyGroup.add(plume);
+      thrustPlumes.push(plume);
+    }
+  } else if (loadout.propulsionId === 'vector_nozzle') {
+    // 推力偏向ベクターノズル＋大型RCS群
+    for (const side of [-1, 1]) {
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.44, 0.56), metalMat);
+      housing.position.set(-0.35, 0.06, side * 1.32);
+      const vectorTip = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.34, 0.48, 6),
+        lightMetalMat,
+      );
+      vectorTip.rotation.z = Math.PI / 2;
+      vectorTip.rotation.y = side * 0.18;
+      vectorTip.position.set(-1.12, 0.06, side * 1.32);
+      bodyGroup.add(housing, vectorTip);
+
+      const plume = makePlumeMesh(plumeColor, 0.22, 1.15);
+      plume.position.set(-1.35, 0.06, side * 1.32);
+      bodyGroup.add(plume);
+      thrustPlumes.push(plume);
+
+      for (const nx of [0.95, -0.75]) {
+        const rcs = makeRcsPlumeMesh(side);
+        rcs.position.set(nx, 0.12, side * 1.62);
+        bodyGroup.add(rcs);
+        if (side < 0) rcsLeftPlumes.push(rcs);
+        else rcsRightPlumes.push(rcs);
+      }
+    }
+  } else if (loadout.propulsionId === 'pulse_det') {
+    // パルスデトネーション大型爆轟管
+    for (const side of [-1, 1]) {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 2.05, 8), armorMat);
+      tube.rotation.z = Math.PI / 2;
+      tube.position.set(-0.4, 0.12, side * 1.34);
+      bodyGroup.add(tube);
+
+      for (let r = 0; r < 3; r++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.4, 0.06, 5, 8),
+          makeMat(0xf97316, { emissive: 0xf97316, emissiveIntensity: 0.9 }),
+        );
+        ring.rotation.y = Math.PI / 2;
+        ring.position.set(-1.1 + r * 0.48, 0.12, side * 1.34);
+        bodyGroup.add(ring);
+      }
+
+      const plume = makePlumeMesh(0xf97316, 0.34, 1.75);
+      plume.position.set(-1.45, 0.12, side * 1.34);
+      bodyGroup.add(plume);
+      thrustPlumes.push(plume);
+    }
+  } else if (loadout.propulsionId === 'ion_grid') {
+    // イオングリッド静電加速リング
+    const ionMat = makeMat(0x38bdf8, { emissive: 0x38bdf8, emissiveIntensity: 1.0 });
+    for (const side of [-1, 1]) {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.24, 0.34), metalMat);
+      pylon.position.set(-0.25, 0.06, side * 1.28);
+      const gridRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.07, 6, 12), ionMat);
+      gridRing.rotation.y = Math.PI / 2;
+      gridRing.position.set(-0.92, 0.08, side * 1.28);
+      bodyGroup.add(pylon, gridRing);
+
+      const plume = makePlumeMesh(0x38bdf8, 0.24, 1.1);
+      plume.position.set(-1.02, 0.08, side * 1.28);
+      bodyGroup.add(plume);
+      thrustPlumes.push(plume);
+    }
+  } else {
+    // fallback micro_turbine
+    for (const side of [-1, 1]) {
+      const turbine = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.46, 1.75, 8), metalMat);
+      turbine.rotation.z = Math.PI / 2;
+      turbine.position.set(-0.45, 0.15, side * 1.24);
+      bodyGroup.add(turbine);
 
       const plume = makePlumeMesh(0xf59e0b, 0.28, 1.45);
       plume.position.set(-1.42, 0.15, side * 1.24);
@@ -353,7 +512,7 @@ export function buildDroneModel3D(
       rad.position.set(-1.12, 0.42, side * 0.48);
       bodyGroup.add(cap, rad);
     }
-  } else {
+  } else if (loadout.thermalId === 'pcm_fin') {
     // pcm_fin
     const finMat = makeMat(0x64748b, { roughness: 0.4, metalness: 0.75 });
     thermalMaterials.push(finMat);
@@ -365,6 +524,49 @@ export function buildDroneModel3D(
       fin.position.set(-0.7, 0.56, i * 0.24);
       bodyGroup.add(fin);
     }
+  } else if (loadout.thermalId === 'fuel_cell') {
+    const tankMat = makeMat(0x0f766e, { roughness: 0.4, metalness: 0.5 });
+    thermalMaterials.push(tankMat);
+    for (const side of [-1, 1]) {
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.25, 10), tankMat);
+      tank.rotation.z = Math.PI / 2;
+      tank.position.set(-0.62, 0.5, side * 0.46);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.27, 8, 6), lightMetalMat);
+      cap.position.set(-1.24, 0.5, side * 0.46);
+      bodyGroup.add(tank, cap);
+    }
+  } else if (loadout.thermalId === 'phase_radiator') {
+    const radMat = makeMat(0x38bdf8, {
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.55,
+      roughness: 0.25,
+    });
+    thermalMaterials.push(radMat);
+    const hub = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.34, 0.82), metalMat);
+    hub.position.set(-0.68, 0.48, 0);
+    bodyGroup.add(hub);
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.08, 0.78), radMat);
+      wing.position.set(-0.72, 0.66, side * 0.92);
+      wing.rotation.x = side * 0.32;
+      bodyGroup.add(wing);
+    }
+  } else if (loadout.thermalId === 'flywheel_sc') {
+    const scMat = makeMat(0x22d3ee, {
+      emissive: 0x22d3ee,
+      emissiveIntensity: 0.65,
+      roughness: 0.25,
+    });
+    thermalMaterials.push(scMat);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.34, 14), metalMat);
+    drum.position.set(-0.55, 0.52, 0);
+    const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.08, 6, 16), scMat);
+    glowRing.rotation.x = Math.PI / 2;
+    glowRing.position.set(-0.55, 0.71, 0);
+    bodyGroup.add(drum, glowRing);
+  } else {
+    const fallbackMat = makeMat(0x64748b);
+    thermalMaterials.push(fallbackMat);
   }
 
   // =====================================
@@ -418,7 +620,7 @@ export function buildDroneModel3D(
       weaponGroup.add(ring);
     }
     muzzleX = 2.48;
-  } else {
+  } else if (loadout.weaponId === 'flechette_pod') {
     // flechette_pod
     const housing = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.42, 0.72), armorMat);
     housing.position.set(0.75, 0, 0);
@@ -437,6 +639,33 @@ export function buildDroneModel3D(
       weaponGroup.add(tube);
     }
     muzzleX = 1.66;
+  } else if (loadout.weaponId === 'pulse_laser') {
+    const emitterBody = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.32, 0.38), armorMat);
+    emitterBody.position.set(0.68, 0, 0);
+    const lensBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.35, 8), lightMetalMat);
+    lensBarrel.rotation.z = Math.PI / 2;
+    lensBarrel.position.set(1.32, 0, 0);
+    const focusLens = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.18, 8), wGlowMat);
+    focusLens.rotation.z = Math.PI / 2;
+    focusLens.position.set(2.04, 0, 0);
+    const sideCell = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.14, 0.56), wGlowMat);
+    sideCell.position.set(0.82, 0.16, 0);
+    weaponGroup.add(emitterBody, lensBarrel, focusLens, sideCell);
+    muzzleX = 2.18;
+  } else {
+    // micro_missile
+    for (const side of [-1, 1]) {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.36, 0.42), armorMat);
+      pod.position.set(0.45, 0.18, side * 0.64);
+      weaponGroup.add(pod);
+      for (const tz of [-0.1, 0.1]) {
+        const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.24, 6), wGlowMat);
+        warhead.rotation.z = -Math.PI / 2;
+        warhead.position.set(1.05, 0.18, side * 0.64 + tz);
+        weaponGroup.add(warhead);
+      }
+    }
+    muzzleX = 1.28;
   }
 
   // マズルフラッシュ球

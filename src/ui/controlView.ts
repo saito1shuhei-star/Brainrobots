@@ -6,8 +6,11 @@ import {
 } from '../game/physics';
 import { DryFireBench3D } from '../game/renderer3d';
 import {
+  CALIBRATION_EXP_GAIN,
+  CALIBRATION_TOKEN_COST,
   computeStats,
   getExpForNextLevel,
+  getTokensForNextLevel,
   MAX_CONTROL_LEVEL,
 } from '../game/stats';
 import type { ControlProfile, Loadout } from '../game/types';
@@ -27,10 +30,12 @@ export class ControlView {
   private resetArmed = false;
 
   private lvBadgeEl!: HTMLElement;
+  private rtBadgeEl!: HTMLElement;
   private expFillEl!: HTMLElement;
   private expTextEl!: HTMLElement;
   private statsGridEl!: HTMLElement;
   private levelUpBtn!: HTMLButtonElement;
+  private calibrateBtn!: HTMLButtonElement;
   private tuningReadoutEl!: HTMLElement;
   private tuningSliderEl!: HTMLInputElement;
   private presetBtns!: NodeListOf<HTMLButtonElement>;
@@ -45,6 +50,7 @@ export class ControlView {
     root: HTMLElement,
     initialLoadout: Loadout,
     initialControl: ControlProfile,
+    initialTokens: number,
     callbacks: ControlViewCallbacks,
   ) {
     this.root = root;
@@ -53,6 +59,7 @@ export class ControlView {
     this.callbacks = callbacks;
     this.dryFireSim = createDryFireSim(initialLoadout, initialControl);
     this.buildDom();
+    this.render(initialLoadout, initialControl, initialTokens);
   }
 
   private buildDom(): void {
@@ -76,7 +83,10 @@ export class ControlView {
           <div class="card">
             <div class="section-head">
               <h2>姿勢制御 AI 熟練度</h2>
-              <span class="lv-badge" data-role="lv-badge">Lv.1</span>
+              <div class="badge-pair">
+                <span class="rt-pill" data-role="ctrl-rt">所持 0 RT</span>
+                <span class="lv-badge" data-role="lv-badge">Lv.1</span>
+              </div>
             </div>
             <div class="exp-row">
               <div class="meter-track"><div class="meter-fill power" data-role="exp-fill"></div></div>
@@ -86,7 +96,7 @@ export class ControlView {
             <div class="control-actions">
               <button type="button" class="primary-btn" data-action="level-up">制御モデルを学習</button>
               <button type="button" class="secondary-btn" data-action="calibrate">
-                キャリブレーション訓練 (+30 EXP)
+                キャリブレーション訓練 (-1 RT / +50 EXP)
               </button>
             </div>
           </div>
@@ -128,7 +138,7 @@ export class ControlView {
 
           <div class="card reset-card">
             <button type="button" class="danger-outline-btn" data-action="reset-save">
-              訓練データ初期化（Lv.1へ戻る）
+              全データ初期化（Lv.1・0RTへ戻る）
             </button>
           </div>
         </section>
@@ -139,10 +149,12 @@ export class ControlView {
       this.root.querySelector(`[data-role="${role}"]`) as T;
 
     this.lvBadgeEl = q<HTMLElement>('lv-badge');
+    this.rtBadgeEl = q<HTMLElement>('ctrl-rt');
     this.expFillEl = q<HTMLElement>('exp-fill');
     this.expTextEl = q<HTMLElement>('exp-text');
     this.statsGridEl = q<HTMLElement>('control-stats');
     this.levelUpBtn = this.root.querySelector('[data-action="level-up"]') as HTMLButtonElement;
+    this.calibrateBtn = this.root.querySelector('[data-action="calibrate"]') as HTMLButtonElement;
     this.tuningReadoutEl = q<HTMLElement>('tuning-readout');
     this.tuningSliderEl = q<HTMLInputElement>('tuning-slider');
     this.presetBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-preset]');
@@ -157,12 +169,10 @@ export class ControlView {
 
     this.levelUpBtn.addEventListener('click', () => this.callbacks.onLevelUp());
 
-    this.root
-      .querySelector<HTMLButtonElement>('[data-action="calibrate"]')
-      ?.addEventListener('click', () => {
-        triggerDryFireBurst(this.dryFireSim, this.currentLoadout, this.currentControl);
-        this.callbacks.onCalibrateTrain();
-      });
+    this.calibrateBtn.addEventListener('click', () => {
+      triggerDryFireBurst(this.dryFireSim, this.currentLoadout, this.currentControl);
+      this.callbacks.onCalibrateTrain();
+    });
 
     this.root
       .querySelector<HTMLButtonElement>('[data-action="dry-fire"]')
@@ -183,7 +193,7 @@ export class ControlView {
     this.resetBtnEl.addEventListener('click', () => {
       if (!this.resetArmed) {
         this.resetArmed = true;
-        this.render(this.currentLoadout, this.currentControl);
+        this.resetBtnEl.textContent = 'もう一度タップで初期状態に戻す';
         return;
       }
       this.resetArmed = false;
@@ -191,7 +201,7 @@ export class ControlView {
     });
   }
 
-  public render(loadout: Loadout, control: ControlProfile): void {
+  public render(loadout: Loadout, control: ControlProfile, researchTokens: number): void {
     this.currentLoadout = loadout;
     this.currentControl = control;
     this.dryFireSim.loadout = { ...loadout };
@@ -200,30 +210,48 @@ export class ControlView {
 
     const stats = computeStats(loadout, control);
     const nextExp = getExpForNextLevel(control.level);
+    const nextTokens = getTokensForNextLevel(control.level);
     const isMax = control.level >= MAX_CONTROL_LEVEL;
-    const canLevelUp = !isMax && control.exp >= nextExp;
+    const hasExp = control.exp >= nextExp;
+    const hasRt = researchTokens >= nextTokens;
+    const canLevelUp = !isMax && hasExp && hasRt;
     const expPct = isMax ? 100 : Math.min(100, (control.exp / Math.max(1, nextExp)) * 100);
 
     const stabilityPct = Math.round((100 - control.tuning) * 0.6 + 40);
     const agilityPct = Math.round(control.tuning * 0.6 + 40);
 
     this.lvBadgeEl.textContent = `Lv.${control.level}${isMax ? ' MAX' : ''}`;
+    this.rtBadgeEl.textContent = `所持 ${researchTokens} RT`;
     this.expFillEl.style.width = `${expPct.toFixed(1)}%`;
     this.expTextEl.textContent = isMax ? '最大熟練到達' : `学習データ ${control.exp} / ${nextExp}`;
 
     this.statsGridEl.innerHTML = `
       <div class="stat-item"><span>反動補正率</span><strong>${Math.round(stats.recoilMitigation * 100)}%</strong></div>
       <div class="stat-item"><span>姿勢復帰速度</span><strong>+${stats.stabilityRecoveryRate.toFixed(1)}%/s</strong></div>
-      <div class="stat-item"><span>1射姿勢負荷</span><strong>-${stats.recoilImpactEstimate.toFixed(1)}%</strong></div>
+      <div class="stat-item"><span>1射姿勢負荷</span><strong>${stats.recoilImpactEstimate === 0 ? '無反動' : `-${stats.recoilImpactEstimate.toFixed(1)}%`}</strong></div>
       <div class="stat-item"><span>偏差射撃精度</span><strong>${Math.round((0.35 + stats.controlSkillFactor * 0.6) * 100)}%</strong></div>
     `;
 
     this.levelUpBtn.disabled = !canLevelUp;
-    this.levelUpBtn.textContent = isMax
+    if (isMax) {
+      this.levelUpBtn.textContent = '熟練度MAX';
+    } else if (canLevelUp) {
+      this.levelUpBtn.textContent = `Lv.${control.level + 1} へ学習 (-${nextTokens} RT)`;
+    } else if (!hasExp && !hasRt) {
+      this.levelUpBtn.textContent = `EXPあと${nextExp - control.exp} / 要${nextTokens}RT`;
+    } else if (!hasExp) {
+      this.levelUpBtn.textContent = `EXP不足 (あと${nextExp - control.exp} / 要${nextTokens}RT)`;
+    } else {
+      this.levelUpBtn.textContent = `RT不足 (必要 ${nextTokens} RT)`;
+    }
+
+    const canCalibrate = !isMax && researchTokens >= CALIBRATION_TOKEN_COST;
+    this.calibrateBtn.disabled = !canCalibrate;
+    this.calibrateBtn.textContent = isMax
       ? '熟練度MAX'
-      : canLevelUp
-        ? `制御モデルを学習 (Lv.${control.level + 1})`
-        : `EXP不足 (${nextExp - control.exp})`;
+      : researchTokens >= CALIBRATION_TOKEN_COST
+        ? `キャリブレーション (-${CALIBRATION_TOKEN_COST} RT / +${CALIBRATION_EXP_GAIN} EXP)`
+        : `キャリブレーション (RT不足: 要${CALIBRATION_TOKEN_COST} RT)`;
 
     this.tuningReadoutEl.textContent = `${this.getTuningLabel(control.tuning)} (${control.tuning})`;
     this.tuningSliderEl.value = String(control.tuning);
@@ -242,7 +270,7 @@ export class ControlView {
 
     this.resetBtnEl.textContent = this.resetArmed
       ? 'もう一度タップで初期状態に戻す'
-      : '訓練データ初期化（Lv.1へ戻る）';
+      : '全データ初期化（Lv.1・0RTへ戻る）';
   }
 
   public tick(dt: number): void {

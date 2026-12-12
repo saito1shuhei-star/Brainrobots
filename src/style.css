@@ -114,9 +114,23 @@ body {
 }
 
 .header-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+
+.rt-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
   white-space: nowrap;
 }
 
@@ -361,6 +375,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .mission-card {
@@ -376,6 +393,68 @@ body {
 .mission-card.selected {
   border-color: var(--cyan);
   background: rgba(34, 211, 238, 0.12);
+}
+
+.mission-card.locked {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mission-card.endless {
+  border-color: rgba(168, 85, 247, 0.42);
+}
+
+.mission-card.endless.selected {
+  border-color: #c084fc;
+  background: rgba(168, 85, 247, 0.16);
+}
+
+.mission-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.rank-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.rank-badge.big {
+  font-size: 12px;
+  padding: 4px 9px;
+}
+
+.rank-badge.rank-s {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+}
+
+.rank-badge.rank-a {
+  background: rgba(34, 211, 238, 0.2);
+  color: #a5f3fc;
+}
+
+.rank-badge.rank-b {
+  background: rgba(52, 211, 153, 0.18);
+  color: #a7f3d0;
+}
+
+.rank-badge.rank-none,
+.rank-badge.rank-lock {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.rank-badge.rank-endless {
+  background: rgba(168, 85, 247, 0.22);
+  color: #e9d5ff;
 }
 
 .mission-title {
@@ -404,11 +483,37 @@ body {
   border-radius: 6px;
 }
 
+.result-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .result-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 5px;
+  margin-bottom: 6px;
+}
+
+.token-reward-bar {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 6px;
+  padding: 5px 8px;
   margin-bottom: 7px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #fde68a;
+  gap: 6px;
+}
+
+.token-reward-bar small {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .result-stat {
@@ -432,6 +537,11 @@ body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.overlay-actions.three {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
 }
 
 /* 右ペイン：戦術指示 */
@@ -586,6 +696,14 @@ body {
   flex-shrink: 0;
 }
 
+.preview-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .preview-title {
   font-size: 12.5px;
   font-weight: 800;
@@ -694,6 +812,38 @@ body {
   background: rgba(34, 211, 238, 0.1);
 }
 
+.part-card.locked {
+  border-style: dashed;
+  opacity: 0.92;
+  cursor: default;
+}
+
+.lock-tag {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.unlock-btn {
+  appearance: none;
+  margin-top: 7px;
+  width: 100%;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fef3c7;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.unlock-btn:disabled {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: #64748b;
+  cursor: not-allowed;
+}
+
 .part-head {
   display: flex;
   justify-content: space-between;
@@ -748,6 +898,12 @@ body {
 .section-head h2 {
   margin: 0;
   font-size: 13px;
+}
+
+.badge-pair {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .lv-badge {
@@ -988,5 +1144,8 @@ body {
   .split-layout {
     padding: 6px;
     gap: 6px;
+  }
+  .mission-list {
+    max-height: 126px;
   }
 }

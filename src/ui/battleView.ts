@@ -1,10 +1,18 @@
-import { AMBIENT_TEMP_C, MISSIONS } from '../data/missions';
+import {
+  AMBIENT_TEMP_C,
+  ENDLESS_MISSION_DEF,
+  ENDLESS_MISSION_ID,
+  isEndlessUnlocked,
+  isMissionUnlocked,
+  MISSIONS,
+} from '../data/missions';
 import { FRAMES, WEAPONS } from '../data/parts';
 import { extractTelemetry } from '../game/physics';
 import { BattleRenderer3D } from '../game/renderer3d';
 import type {
   BattleState,
   Loadout,
+  MissionRecord,
   PowerMode,
   RangeOrder,
   TacticalOrders,
@@ -16,6 +24,7 @@ export interface BattleViewCallbacks {
   onSelectMission: (missionId: string) => void;
   onStartBattle: () => void;
   onChangeOrder: (next: Partial<TacticalOrders>) => void;
+  onGoToCustomTab: () => void;
   onGoToControlTab: () => void;
   onTapArena: (arenaX: number, arenaY: number) => void;
 }
@@ -41,10 +50,7 @@ export class BattleView {
   private powerBadge!: HTMLElement;
   private subStatusEl!: HTMLElement;
 
-  private lastPhase = '';
-  private lastMissionId = '';
-  private lastLoadoutKey = '';
-  private lastControlLevel = -1;
+  private lastOverlayKey = '';
 
   constructor(root: HTMLElement, callbacks: BattleViewCallbacks) {
     this.root = root;
@@ -197,7 +203,13 @@ export class BattleView {
     el.className = `meter-badge ${level}`;
   }
 
-  public update(state: BattleState, loadout: Loadout, controlLevel: number): void {
+  public update(
+    state: BattleState,
+    loadout: Loadout,
+    controlLevel: number,
+    missionRecords: Record<string, MissionRecord>,
+    endlessBestWave: number,
+  ): void {
     this.renderer3d.render(state);
 
     const t = extractTelemetry(state);
@@ -246,8 +258,11 @@ export class BattleView {
 
     const lockText = t.lockedTargetCallsign ? `照準:${t.lockedTargetCallsign}` : '探索中';
     const timeText = `${t.elapsed.toFixed(1)}s`;
+    const firstLine = t.isEndless
+      ? `WAVE ${t.wave} (突破${t.wavesCleared}) ・ 残${t.enemiesRemaining}`
+      : `残敵 ${t.enemiesRemaining}/${t.enemiesTotal} ・ ${escapeHtml(lockText)}`;
     this.subStatusEl.innerHTML = `
-      <div class="sub-line">残敵 ${t.enemiesRemaining}/${t.enemiesTotal} ・ ${escapeHtml(lockText)}</div>
+      <div class="sub-line">${firstLine}</div>
       <div class="sub-line">命中 ${t.playerAccuracy}% ・ ${timeText}</div>
     `;
 
@@ -261,18 +276,12 @@ export class BattleView {
       b.classList.toggle('active', b.dataset.orderPower === state.orders.powerMode);
     });
 
-    const loadoutKey = `${loadout.frameId}|${loadout.propulsionId}|${loadout.weaponId}|${loadout.thermalId}`;
-    if (
-      state.phase !== this.lastPhase ||
-      state.mission.id !== this.lastMissionId ||
-      loadoutKey !== this.lastLoadoutKey ||
-      controlLevel !== this.lastControlLevel
-    ) {
-      this.lastPhase = state.phase;
-      this.lastMissionId = state.mission.id;
-      this.lastLoadoutKey = loadoutKey;
-      this.lastControlLevel = controlLevel;
-      this.renderOverlay(state, loadout, controlLevel);
+    const recordsSig = JSON.stringify(missionRecords);
+    const resultTokens = state.result?.earnedTokens ?? -1;
+    const overlayKey = `${state.phase}|${state.mission.id}|${loadout.frameId}|${loadout.propulsionId}|${loadout.weaponId}|${loadout.thermalId}|${controlLevel}|${recordsSig}|${endlessBestWave}|${resultTokens}`;
+    if (overlayKey !== this.lastOverlayKey) {
+      this.lastOverlayKey = overlayKey;
+      this.renderOverlay(state, loadout, controlLevel, missionRecords, endlessBestWave);
     }
   }
 
@@ -280,6 +289,8 @@ export class BattleView {
     state: BattleState,
     loadout: Loadout,
     controlLevel: number,
+    missionRecords: Record<string, MissionRecord>,
+    endlessBestWave: number,
   ): void {
     if (state.phase === 'running') {
       this.overlayEl.classList.add('hidden');
@@ -292,21 +303,50 @@ export class BattleView {
     if (state.phase === 'ready') {
       const frame = FRAMES[loadout.frameId];
       const weapon = WEAPONS[loadout.weaponId];
+
       const missionCards = MISSIONS.map((m) => {
+        const unlocked = isMissionUnlocked(m.id, missionRecords);
+        const rec = missionRecords[m.id];
         const selected = m.id === state.mission.id ? 'selected' : '';
+        const rankHtml = rec?.bestRank
+          ? `<span class="rank-badge rank-${rec.bestRank.toLowerCase()}">${rec.bestRank}</span>`
+          : unlocked
+            ? `<span class="rank-badge rank-none">未クリア</span>`
+            : `<span class="rank-badge rank-lock">🔒</span>`;
+        const bonusNote =
+          unlocked && !rec?.firstSClaimed
+            ? `初回S+${m.firstSTokens}RT`
+            : `報酬${m.rewardTokensWin}RT〜`;
+        const lockNote = unlocked ? `${m.subtitle} ・ ${bonusNote}` : `試験0${m.order - 1}クリアで解放`;
+
         return `
-          <button type="button" class="mission-card ${selected}" data-mission-id="${m.id}">
-            <div class="mission-title">${escapeHtml(m.title)}</div>
-            <div class="mission-sub">${escapeHtml(m.subtitle)}</div>
+          <button type="button" class="mission-card ${selected} ${unlocked ? '' : 'locked'}" data-mission-id="${m.id}" ${unlocked ? '' : 'disabled'}>
+            <div class="mission-row-top">
+              <span class="mission-title">${escapeHtml(m.title)}</span>
+              ${rankHtml}
+            </div>
+            <div class="mission-sub">${escapeHtml(lockNote)}</div>
           </button>
         `;
       }).join('');
 
+      const endlessUnlocked = isEndlessUnlocked(missionRecords);
+      const endlessSelected = state.mission.id === ENDLESS_MISSION_ID ? 'selected' : '';
+      const endlessCard = `
+        <button type="button" class="mission-card endless ${endlessSelected} ${endlessUnlocked ? '' : 'locked'}" data-mission-id="${ENDLESS_MISSION_ID}" ${endlessUnlocked ? '' : 'disabled'}>
+          <div class="mission-row-top">
+            <span class="mission-title">${escapeHtml(ENDLESS_MISSION_DEF.title)}</span>
+            <span class="rank-badge ${endlessUnlocked ? 'rank-endless' : 'rank-lock'}">${endlessUnlocked ? `最高W${endlessBestWave}` : '🔒'}</span>
+          </div>
+          <div class="mission-sub">${endlessUnlocked ? ENDLESS_MISSION_DEF.subtitle : '試験03クリアで解放'}</div>
+        </button>
+      `;
+
       this.overlayEl.innerHTML = `
         <div class="overlay-card">
-          <div class="overlay-kicker">ARENA-04 // 3D戦術試験 v0.2</div>
+          <div class="overlay-kicker">ARENA-04 // 3D戦術試験 v0.3</div>
           <h2 class="overlay-title">出撃ミッション選択</h2>
-          <div class="mission-list">${missionCards}</div>
+          <div class="mission-list">${missionCards}${endlessCard}</div>
           <p class="mission-desc">${escapeHtml(state.mission.description)}</p>
           <div class="loadout-mini">
             自機 BR-01：${escapeHtml(frame.shortName)} ／ ${escapeHtml(weapon.shortName)} ／ 制御Lv.${controlLevel}
@@ -330,21 +370,40 @@ export class BattleView {
     const res = state.result;
     if (!res) return;
 
-    const statusText = res.won ? '試験目標 撃破完了' : '自機機能停止';
-    const statusClass = res.won ? 'win' : 'lose';
+    const statusText = res.isEndless
+      ? `ENDLESS 終了（突破 ${res.wavesCleared} Wave）`
+      : res.won
+        ? '試験目標 撃破完了'
+        : '自機機能停止';
+    const statusClass = res.won || (res.isEndless && res.wavesCleared > 0) ? 'win' : 'lose';
+    const rankBadgeHtml = res.rank
+      ? `<span class="rank-badge big rank-${res.rank.toLowerCase()}">RANK ${res.rank}</span>`
+      : res.isEndless
+        ? `<span class="rank-badge big rank-endless">WAVE ${state.wave}</span>`
+        : '';
 
     this.overlayEl.innerHTML = `
       <div class="overlay-card">
-        <div class="overlay-kicker ${statusClass}">${res.won ? 'MISSION CLEAR' : 'SYSTEM DOWN'}</div>
-        <h2 class="overlay-title">${statusText}</h2>
+        <div class="result-head">
+          <div>
+            <div class="overlay-kicker ${statusClass}">${res.isEndless ? 'ENDLESS RECORD' : res.won ? 'MISSION CLEAR' : 'SYSTEM DOWN'}</div>
+            <h2 class="overlay-title">${statusText}</h2>
+          </div>
+          ${rankBadgeHtml}
+        </div>
         <div class="result-grid">
           <div class="result-stat"><span>戦闘時間</span><strong>${res.duration.toFixed(1)}s</strong></div>
           <div class="result-stat"><span>命中率</span><strong>${res.accuracyPct}%</strong></div>
           <div class="result-stat"><span>平均安定度</span><strong>${res.avgStabilityPct}%</strong></div>
           <div class="result-stat"><span>獲得制御EXP</span><strong>+${res.earnedExp}</strong></div>
         </div>
+        <div class="token-reward-bar">
+          <span>獲得研究トークン</span>
+          <strong>+${res.earnedTokens} RT <small>(${escapeHtml(res.tokenBreakdown)})</small></strong>
+        </div>
         <p class="result-advice">${escapeHtml(res.advice)}</p>
-        <div class="overlay-actions">
+        <div class="overlay-actions three">
+          <button type="button" class="secondary-btn" data-action="to-custom">カスタムへ</button>
           <button type="button" class="secondary-btn" data-action="to-control">姿勢制御へ</button>
           <button type="button" class="primary-btn" data-action="retry">再出撃</button>
         </div>
@@ -354,6 +413,9 @@ export class BattleView {
     this.overlayEl
       .querySelector<HTMLButtonElement>('[data-action="retry"]')
       ?.addEventListener('click', () => this.callbacks.onStartBattle());
+    this.overlayEl
+      .querySelector<HTMLButtonElement>('[data-action="to-custom"]')
+      ?.addEventListener('click', () => this.callbacks.onGoToCustomTab());
     this.overlayEl
       .querySelector<HTMLButtonElement>('[data-action="to-control"]')
       ?.addEventListener('click', () => this.callbacks.onGoToControlTab());

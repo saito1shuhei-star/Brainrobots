@@ -14,16 +14,17 @@ import type {
   ControlProfile,
   FrameId,
   Loadout,
+  PartCategory,
   PropulsionId,
   ThermalId,
+  UnlockedParts,
   WeaponId,
 } from '../game/types';
 import { escapeHtml } from './canvasUtils';
 
-type PartCategory = 'frame' | 'propulsion' | 'weapon' | 'thermal';
-
 export interface CustomViewCallbacks {
   onChangeLoadout: (next: Loadout) => void;
+  onUnlockPart: (category: PartCategory, partId: string) => void;
 }
 
 export class CustomView {
@@ -37,18 +38,24 @@ export class CustomView {
   private catTabsEl!: HTMLElement;
   private partsListEl!: HTMLElement;
 
-  private currentLoadout!: Loadout;
-  private currentControl!: ControlProfile;
+  private currentLoadout: Loadout;
+  private currentControl: ControlProfile;
+  private currentUnlocked: UnlockedParts;
+  private currentTokens: number;
 
   constructor(
     root: HTMLElement,
     initialLoadout: Loadout,
     initialControl: ControlProfile,
+    initialUnlocked: UnlockedParts,
+    initialTokens: number,
     callbacks: CustomViewCallbacks,
   ) {
     this.root = root;
     this.currentLoadout = initialLoadout;
     this.currentControl = initialControl;
+    this.currentUnlocked = initialUnlocked;
+    this.currentTokens = initialTokens;
     this.callbacks = callbacks;
     this.buildDom();
   }
@@ -93,14 +100,26 @@ export class CustomView {
     this.catTabsEl.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.category = btn.dataset.cat as PartCategory;
-        this.render(this.currentLoadout, this.currentControl);
+        this.render(
+          this.currentLoadout,
+          this.currentControl,
+          this.currentUnlocked,
+          this.currentTokens,
+        );
       });
     });
   }
 
-  public render(loadout: Loadout, control: ControlProfile): void {
+  public render(
+    loadout: Loadout,
+    control: ControlProfile,
+    unlocked: UnlockedParts,
+    researchTokens: number,
+  ): void {
     this.currentLoadout = loadout;
     this.currentControl = control;
+    this.currentUnlocked = unlocked;
+    this.currentTokens = researchTokens;
     this.preview3d.setLoadout(loadout);
 
     const stats = computeStats(loadout, control);
@@ -110,8 +129,22 @@ export class CustomView {
     const thermal = THERMALS[loadout.thermalId];
     const twRatio = (propulsion.thrust / (stats.totalMass * 9.8)).toFixed(1);
 
+    const unlockedCount =
+      unlocked.frames.length +
+      unlocked.propulsions.length +
+      unlocked.weapons.length +
+      unlocked.thermals.length;
+    const totalCount =
+      FRAME_LIST.length +
+      PROPULSION_LIST.length +
+      WEAPON_LIST.length +
+      THERMAL_LIST.length;
+
     this.summaryEl.innerHTML = `
-      <div class="preview-title">機体構成 BR-01 (3Dプレビュー)</div>
+      <div class="preview-title-row">
+        <div class="preview-title">機体構成 BR-01 (3D)</div>
+        <span class="rt-pill">所持 ${researchTokens} RT ・ 開発 ${unlockedCount}/${totalCount}</span>
+      </div>
       <div class="preview-parts-text">
         ${escapeHtml(frame.shortName)} ／ ${escapeHtml(propulsion.shortName)} ／ ${escapeHtml(weapon.shortName)} ／ ${escapeHtml(thermal.shortName)}
       </div>
@@ -127,7 +160,7 @@ export class CustomView {
       <div class="stat-item"><span>最大速度</span><strong>${Math.round(stats.maxSpeed)} px/s</strong></div>
       <div class="stat-item"><span>電力容量</span><strong>${stats.maxPower} <small>(+${stats.powerRegen.toFixed(1)}/s)</small></strong></div>
       <div class="stat-item"><span>熱容量</span><strong>+${stats.heatCapacity}℃ <small>(-${stats.coolingRate.toFixed(1)}/s)</small></strong></div>
-      <div class="stat-item"><span>1射反動負荷</span><strong>-${stats.recoilImpactEstimate.toFixed(1)}%</strong></div>
+      <div class="stat-item"><span>1射反動負荷</span><strong>${stats.recoilImpactEstimate === 0 ? '無反動' : `-${stats.recoilImpactEstimate.toFixed(1)}%`}</strong></div>
       <div class="stat-item"><span>適正交戦距離</span><strong>${weapon.optimalRange} px</strong></div>
     `;
 
@@ -135,16 +168,24 @@ export class CustomView {
       btn.classList.toggle('active', btn.dataset.cat === this.category);
     });
 
-    this.partsListEl.innerHTML = this.renderPartsForCategory(loadout);
-    this.partsListEl.querySelectorAll<HTMLButtonElement>('[data-part-id]').forEach((btn) => {
+    this.partsListEl.innerHTML = this.renderPartsForCategory(loadout, unlocked, researchTokens);
+
+    this.partsListEl.querySelectorAll<HTMLButtonElement>('[data-equip-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const partId = btn.dataset.partId!;
+        const partId = btn.dataset.equipId!;
         const next: Loadout = { ...loadout };
         if (this.category === 'frame') next.frameId = partId as FrameId;
         else if (this.category === 'propulsion') next.propulsionId = partId as PropulsionId;
         else if (this.category === 'weapon') next.weaponId = partId as WeaponId;
         else next.thermalId = partId as ThermalId;
         this.callbacks.onChangeLoadout(next);
+      });
+    });
+
+    this.partsListEl.querySelectorAll<HTMLButtonElement>('[data-unlock-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const partId = btn.dataset.unlockId!;
+        this.callbacks.onUnlockPart(this.category, partId);
       });
     });
   }
@@ -158,88 +199,134 @@ export class CustomView {
     return `<button type="button" class="cat-tab ${active}" data-cat="${cat}">${label}</button>`;
   }
 
-  private renderPartsForCategory(loadout: Loadout): string {
+  private renderPartsForCategory(
+    loadout: Loadout,
+    unlocked: UnlockedParts,
+    tokens: number,
+  ): string {
     if (this.category === 'frame') {
-      return FRAME_LIST.map((p) =>
-        this.renderPartCard(
+      return FRAME_LIST.map((p) => {
+        const metrics = [
+          `重量 ${p.mass}kg`,
+          `HP ${p.maxHp}`,
+          `軽減 ${Math.round(p.armorMitigation * 100)}%`,
+        ];
+        if (p.coolingBonus) metrics.push(`冷却+${p.coolingBonus}`);
+        if (p.evasionSpreadPenalty) metrics.push('低被弾ステルス');
+        if (p.stabilityBonus >= 0.2) metrics.push('反動吸収特化');
+        return this.renderPartCard(
           p.id,
           loadout.frameId === p.id,
+          unlocked.frames.includes(p.id),
+          p.unlockCost,
+          tokens,
           p.name,
           p.description,
-          [
-            `重量 ${p.mass}kg`,
-            `基本慣性 ${p.inertiaBase}`,
-            `HP ${p.maxHp}`,
-            `装甲軽減 ${Math.round(p.armorMitigation * 100)}%`,
-          ],
-        ),
-      ).join('');
+          metrics,
+        );
+      }).join('');
     }
     if (this.category === 'propulsion') {
-      return PROPULSION_LIST.map((p) =>
-        this.renderPartCard(
+      return PROPULSION_LIST.map((p) => {
+        const metrics = [
+          `重量 ${p.mass}kg`,
+          `推力 ${p.thrust}`,
+          `旋回 ${p.torque}`,
+          `発熱 ${p.heatMove}/s`,
+        ];
+        if (p.powerAuxRegen > 0) metrics.push(`発電+${p.powerAuxRegen}/s`);
+        if (p.moveStabilityPenalty) metrics.push('移動振動負荷');
+        return this.renderPartCard(
           p.id,
           loadout.propulsionId === p.id,
+          unlocked.propulsions.includes(p.id),
+          p.unlockCost,
+          tokens,
           p.name,
           p.description,
-          [
-            `重量 ${p.mass}kg`,
-            `推力 ${p.thrust}`,
-            `旋回トルク ${p.torque}`,
-            `移動発熱 ${p.heatMove}/s`,
-          ],
-        ),
-      ).join('');
+          metrics,
+        );
+      }).join('');
     }
     if (this.category === 'weapon') {
-      return WEAPON_LIST.map((p) =>
-        this.renderPartCard(
+      return WEAPON_LIST.map((p) => {
+        const metrics = [
+          `威力 ${p.damage}${p.pellets > 1 ? `×${p.pellets}` : ''}`,
+          `間隔 ${p.fireInterval}s`,
+          p.recoilTorque === 0 ? '完全無反動' : `反動 ${p.recoilTorque}`,
+          `熱 ${p.heatPerShot}/発`,
+        ];
+        if (p.kind === 'missile') metrics.push('誘導追尾');
+        if (p.kind === 'laser') metrics.push('高初速光学');
+        return this.renderPartCard(
           p.id,
           loadout.weaponId === p.id,
+          unlocked.weapons.includes(p.id),
+          p.unlockCost,
+          tokens,
           p.name,
           p.description,
-          [
-            `威力 ${p.damage}${p.pellets > 1 ? `×${p.pellets}` : ''}`,
-            `連射 ${p.fireInterval}s`,
-            `反動 ${p.recoilTorque}`,
-            `発熱 ${p.heatPerShot}/発`,
-          ],
-        ),
-      ).join('');
+          metrics,
+        );
+      }).join('');
     }
-    return THERMAL_LIST.map((p) =>
-      this.renderPartCard(
+    return THERMAL_LIST.map((p) => {
+      const metrics = [
+        `重量 ${p.mass}kg`,
+        `電力 ${p.maxPower}(+${p.powerRegen}/s)`,
+        `熱容量 +${p.heatCapacity}℃`,
+        `冷却 ${p.coolingRate}℃/s`,
+      ];
+      if (p.stabilityBonus) metrics.push('姿勢安定補正');
+      return this.renderPartCard(
         p.id,
         loadout.thermalId === p.id,
+        unlocked.thermals.includes(p.id),
+        p.unlockCost,
+        tokens,
         p.name,
         p.description,
-        [
-          `重量 ${p.mass}kg`,
-          `電力 ${p.maxPower} (+${p.powerRegen}/s)`,
-          `熱容量 +${p.heatCapacity}℃`,
-          `冷却 ${p.coolingRate}℃/s`,
-        ],
-      ),
-    ).join('');
+        metrics,
+      );
+    }).join('');
   }
 
   private renderPartCard(
     id: string,
     selected: boolean,
+    isUnlocked: boolean,
+    unlockCost: number,
+    tokens: number,
     name: string,
     description: string,
     metrics: string[],
   ): string {
+    const metricsHtml = metrics.map((m) => `<span>${escapeHtml(m)}</span>`).join('');
+    if (!isUnlocked) {
+      const canAfford = tokens >= unlockCost;
+      return `
+        <div class="part-card locked">
+          <div class="part-head">
+            <span class="part-name">🔒 ${escapeHtml(name)}</span>
+            <span class="part-tag lock-tag">要 ${unlockCost} RT</span>
+          </div>
+          <p class="part-desc">${escapeHtml(description)}</p>
+          <div class="part-metrics">${metricsHtml}</div>
+          <button type="button" class="unlock-btn" data-unlock-id="${id}" ${canAfford ? '' : 'disabled'}>
+            ${canAfford ? `開発解放して装備 (-${unlockCost} RT)` : `RT不足 (必要 ${unlockCost} RT)`}
+          </button>
+        </div>
+      `;
+    }
+
     return `
-      <button type="button" class="part-card ${selected ? 'selected' : ''}" data-part-id="${id}">
+      <button type="button" class="part-card ${selected ? 'selected' : ''}" data-equip-id="${id}">
         <div class="part-head">
           <span class="part-name">${escapeHtml(name)}</span>
           <span class="part-tag">${selected ? '装備中' : '選択'}</span>
         </div>
         <p class="part-desc">${escapeHtml(description)}</p>
-        <div class="part-metrics">
-          ${metrics.map((m) => `<span>${escapeHtml(m)}</span>`).join('')}
-        </div>
+        <div class="part-metrics">${metricsHtml}</div>
       </button>
     `;
   }

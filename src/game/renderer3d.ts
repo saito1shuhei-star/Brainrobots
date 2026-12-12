@@ -411,8 +411,14 @@ export class BattleRenderer3D {
       mesh.visible = true;
       mesh.position.set(wp.x, 1.55, wp.z);
       mesh.rotation.y = -Math.atan2(p.vy, p.vx);
-      const s = p.radius > 3 ? 1.55 : 1.0;
-      mesh.scale.set(s * 1.2, s, s);
+      if (p.kind === 'laser') {
+        mesh.scale.set(4.8, 0.55, 0.55);
+      } else if (p.kind === 'missile') {
+        mesh.scale.set(1.5, 1.35, 1.35);
+      } else {
+        const s = p.radius > 3 ? 1.55 : 1.0;
+        mesh.scale.set(s * 1.2, s, s);
+      }
       (mesh.material as THREE.MeshBasicMaterial).color.set(p.color);
     }
     for (let i = projs.length; i < this.bulletPool.length; i++) {

@@ -1,20 +1,52 @@
-export type FrameId = 'cfrp_light' | 'alli_std' | 'sic_heavy';
-export type PropulsionId = 'ducted_quad' | 'impeller_rcs' | 'micro_turbine';
-export type WeaponId = 'autocannon_20' | 'burst_127' | 'coilgun_35' | 'flechette_pod';
-export type ThermalId = 'solid_state' | 'cap_liquid' | 'pcm_fin';
+export type FrameId =
+  | 'alli_std'
+  | 'cfrp_light'
+  | 'sic_heavy'
+  | 'stealth_comp'
+  | 'gyro_frame'
+  | 'orbital_ti';
 
-export type FrameShape = 'hex' | 'oct' | 'diamond';
+export type PropulsionId =
+  | 'ducted_quad'
+  | 'impeller_rcs'
+  | 'micro_turbine'
+  | 'vector_nozzle'
+  | 'pulse_det'
+  | 'ion_grid';
+
+export type WeaponId =
+  | 'autocannon_20'
+  | 'burst_127'
+  | 'coilgun_35'
+  | 'flechette_pod'
+  | 'pulse_laser'
+  | 'micro_missile';
+
+export type ThermalId =
+  | 'solid_state'
+  | 'cap_liquid'
+  | 'pcm_fin'
+  | 'fuel_cell'
+  | 'phase_radiator'
+  | 'flywheel_sc';
+
+export type PartCategory = 'frame' | 'propulsion' | 'weapon' | 'thermal';
+export type FrameShape = 'hex' | 'oct' | 'diamond' | 'wedge' | 'ring' | 'truss';
+export type WeaponKind = 'ballistic' | 'laser' | 'missile';
 
 export interface FramePart {
   id: FrameId;
   name: string;
   shortName: string;
   description: string;
+  unlockCost: number;
   mass: number;
   inertiaBase: number;
   maxHp: number;
   armorMitigation: number;
   stabilityBonus: number;
+  coolingBonus?: number;
+  evasionSpreadPenalty?: number;
   radius: number;
   shape: FrameShape;
 }
@@ -24,6 +56,7 @@ export interface PropulsionPart {
   name: string;
   shortName: string;
   description: string;
+  unlockCost: number;
   mass: number;
   thrust: number;
   torque: number;
@@ -31,6 +64,7 @@ export interface PropulsionPart {
   heatMove: number;
   powerAuxRegen: number;
   rcsStabilityBonus: number;
+  moveStabilityPenalty?: number;
 }
 
 export interface WeaponPart {
@@ -38,6 +72,8 @@ export interface WeaponPart {
   name: string;
   shortName: string;
   description: string;
+  unlockCost: number;
+  kind: WeaponKind;
   mass: number;
   damage: number;
   fireInterval: number;
@@ -50,6 +86,7 @@ export interface WeaponPart {
   heatPerShot: number;
   optimalRange: number;
   maxRange: number;
+  homingTurnRate?: number;
   color: string;
 }
 
@@ -58,12 +95,14 @@ export interface ThermalPart {
   name: string;
   shortName: string;
   description: string;
+  unlockCost: number;
   mass: number;
   maxPower: number;
   powerRegen: number;
   heatCapacity: number;
   coolingRate: number;
   overheatRecoveryRatio: number;
+  stabilityBonus?: number;
 }
 
 export interface Loadout {
@@ -71,6 +110,13 @@ export interface Loadout {
   propulsionId: PropulsionId;
   weaponId: WeaponId;
   thermalId: ThermalId;
+}
+
+export interface UnlockedParts {
+  frames: FrameId[];
+  propulsions: PropulsionId[];
+  weapons: WeaponId[];
+  thermals: ThermalId[];
 }
 
 export interface ControlProfile {
@@ -103,6 +149,8 @@ export interface ComputedStats {
   powerDrawMove: number;
   heatMove: number;
   overheatRecoveryRatio: number;
+  evasionSpreadPenalty: number;
+  moveStabilityPenalty: number;
   frameRadius: number;
   frameShape: FrameShape;
 }
@@ -172,6 +220,9 @@ export interface Projectile {
   id: string;
   ownerId: string;
   team: Team;
+  kind: WeaponKind;
+  targetId?: string | null;
+  homingTurnRate?: number;
   x: number;
   y: number;
   prevX: number;
@@ -229,13 +280,27 @@ export interface EnemySpawnSpec {
   fireIntervalScale?: number;
 }
 
+export type MissionRank = 'S' | 'A' | 'B';
+
+export interface MissionRecord {
+  cleared: boolean;
+  bestRank: MissionRank | null;
+  firstSClaimed: boolean;
+}
+
 export interface MissionDef {
   id: string;
+  order: number;
   title: string;
   subtitle: string;
   description: string;
+  requiredMissionId?: string;
   rewardExpWin: number;
   rewardExpLoss: number;
+  rewardTokensWin: number;
+  firstClearTokens: number;
+  firstSTokens: number;
+  parTimeSec: number;
   covers: CoverRect[];
   enemies: EnemySpawnSpec[];
 }
@@ -255,12 +320,18 @@ export interface BattleTelemetry {
   enemiesRemaining: number;
   enemiesTotal: number;
   lockedTargetCallsign: string | null;
+  isEndless: boolean;
+  wave: number;
+  wavesCleared: number;
 }
 
 export type BattlePhase = 'ready' | 'running' | 'won' | 'lost';
 
 export interface BattleResultSummary {
   won: boolean;
+  isEndless: boolean;
+  wavesCleared: number;
+  rank: MissionRank | null;
   duration: number;
   shotsFired: number;
   shotsHit: number;
@@ -268,12 +339,18 @@ export interface BattleResultSummary {
   avgStabilityPct: number;
   remainingHpPct: number;
   earnedExp: number;
+  earnedTokens: number;
+  tokenBreakdown: string;
   advice: string;
 }
 
 export interface BattleState {
   phase: BattlePhase;
   mission: MissionDef;
+  isEndless: boolean;
+  wave: number;
+  wavesCleared: number;
+  waveTransitionTimer: number;
   elapsed: number;
   drones: DroneEntity[];
   projectiles: Projectile[];
@@ -290,6 +367,10 @@ export interface SaveData {
   loadout: Loadout;
   control: ControlProfile;
   selectedMissionId: string;
+  researchTokens: number;
+  unlockedParts: UnlockedParts;
+  missionRecords: Record<string, MissionRecord>;
+  endlessBestWave: number;
   battlesPlayed: number;
   wins: number;
 }
