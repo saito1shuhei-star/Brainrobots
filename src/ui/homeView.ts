@@ -66,7 +66,7 @@ export class HomeView {
           <header class="home-topbar glass-bar">
             <div class="brand">
               <span class="brand-name">BRAINROBOTS</span>
-              <span class="brand-ver">v0.9</span>
+              <span class="brand-ver">v1.0</span>
             </div>
             <div class="home-topbar-right">
               <div class="home-meta" data-role="home-meta"></div>
@@ -90,7 +90,7 @@ export class HomeView {
           <nav class="home-dock" aria-label="メイン操作">
             <button type="button" class="dock-btn tonal" data-action="home-custom">
               <span class="dock-btn-title">カスタム整備</span>
-              <span class="dock-btn-sub" data-role="custom-sub">8系統パーツ換装</span>
+              <span class="dock-btn-sub" data-role="custom-sub">8形態ロボ＆57パーツ</span>
             </button>
             <button type="button" class="dock-btn tonal" data-action="home-control">
               <span class="dock-btn-title">研究・姿勢制御</span>

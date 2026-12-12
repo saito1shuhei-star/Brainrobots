@@ -1,5 +1,7 @@
 export type FrameId =
   | 'alli_std'
+  | 'beast_quad'
+  | 'insect_mantis'
   | 'cfrp_light'
   | 'sic_heavy'
   | 'stealth_comp'
@@ -79,7 +81,15 @@ export type PartCategory =
   | 'battery'
   | 'cooling';
 
-export type FrameShape = 'hex' | 'oct' | 'diamond' | 'wedge' | 'ring' | 'truss';
+export type FrameShape =
+  | 'humanoid'
+  | 'beast'
+  | 'insect'
+  | 'avian'
+  | 'beetle'
+  | 'bat'
+  | 'arachnid'
+  | 'seraph';
 
 export type WeaponKind =
   | 'ballistic'

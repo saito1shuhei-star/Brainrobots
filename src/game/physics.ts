@@ -283,7 +283,7 @@ export function createBattleState(
   drones.push(
     createDroneEntity({
       id: 'player',
-      name: '試験機BR-01',
+      name: '試験ロボットBR-01',
       callsign: 'BR-01',
       team: 'player',
       role: 'player_unit',

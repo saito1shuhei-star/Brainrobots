@@ -21,15 +21,16 @@ import type {
 } from '../game/types';
 
 // =========================================================================
-// 1. フレーム (Airframe / Structural Chassis) — 6種
+// 1. 機体ボディ・ロボット形態 (Robot Chassis Morphology) — 8種
+//    人型・獣型・虫型（初期3形態解放）＋ 鳥型・甲虫型・蝠翼型・蜘蛛型・機神型
 // =========================================================================
 export const FRAMES: Record<FrameId, FramePart> = {
   alli_std: {
     id: 'alli_std',
-    name: 'Al-Li汎用空間フレーム',
-    shortName: 'Al-Li標準',
-    originTag: 'STD • 汎用トラス',
-    description: 'アルミリチウム合金トラス構造。耐久・質量・姿勢安定度の均衡が取れた試験標準機枠。',
+    name: '人型・汎用二足フレーム',
+    shortName: '人型・二足',
+    originTag: '🤖 人型 • 二足汎用メカ',
+    description: 'アルミリチウム合金の二足人型ボディ。右腕火器・左腕シールド・脚部スラスターを備え、耐久・機動・姿勢安定の均衡に優れる標準ロボット。',
     unlockCost: 0,
     mass: 96,
     inertiaBase: 28,
@@ -37,14 +38,45 @@ export const FRAMES: Record<FrameId, FramePart> = {
     armorMitigation: 0.11,
     stabilityBonus: 0.03,
     radius: 16,
-    shape: 'hex',
+    shape: 'humanoid',
+  },
+  beast_quad: {
+    id: 'beast_quad',
+    name: '獣型・四足駆逐フレーム',
+    shortName: '獣型・四足',
+    originTag: '🐺 獣型 • 四足ウルフ系',
+    description: '逆関節四脚と可動テイルスタビライザを持つ狼型ロボット。軽量かつ前方重心で加速・旋回が鋭く、背部砲塔から高速機動戦を仕掛ける。',
+    unlockCost: 0,
+    mass: 78,
+    inertiaBase: 23,
+    maxHp: 285,
+    armorMitigation: 0.08,
+    stabilityBonus: 0.05,
+    radius: 15,
+    shape: 'beast',
+  },
+  insect_mantis: {
+    id: 'insect_mantis',
+    name: '虫型・六脚甲殻フレーム',
+    shortName: '虫型・六脚',
+    originTag: '🦗 虫型 • 六脚＆振動翼',
+    description: '複眼センサー・6本節足・高周波透過翅を備えたスズメバチ／カマキリ型ロボット。腹部カウンタウェイトにより射撃時の姿勢安定度が極めて高い。',
+    unlockCost: 0,
+    mass: 84,
+    inertiaBase: 31,
+    maxHp: 270,
+    armorMitigation: 0.09,
+    stabilityBonus: 0.14,
+    evasionSpreadPenalty: 0.03,
+    radius: 14.5,
+    shape: 'insect',
   },
   cfrp_light: {
     id: 'cfrp_light',
-    name: 'CFRPモノコック骨格',
-    shortName: 'CFRP軽量',
-    originTag: '🇺🇦🇺🇸 FPV高機動系',
-    description: '炭素繊維一体成形の軽量フレーム。高機動だが低慣性ゆえ射撃反動を受けやすい。',
+    name: '鳥型・高速ラプターフレーム',
+    shortName: '鳥型・猛禽',
+    originTag: '🦅 鳥型 • CFRP可変翼',
+    description: '炭素繊維ブレード羽翼と鋭い嘴センサーを備えた猛禽ロボット。圧倒的な軽さと高速3D機動を誇るが、低慣性ゆえ重砲の反動を受けやすい。',
     unlockCost: 3,
     mass: 64,
     inertiaBase: 18,
@@ -52,14 +84,14 @@ export const FRAMES: Record<FrameId, FramePart> = {
     armorMitigation: 0.04,
     stabilityBonus: -0.05,
     radius: 14,
-    shape: 'diamond',
+    shape: 'avian',
   },
   sic_heavy: {
     id: 'sic_heavy',
-    name: 'SiC複合装甲フレーム',
-    shortName: 'SiC重装甲',
-    originTag: '重装プラットフォーム',
-    description: '炭化ケイ素セラミック複合板を備える重装フレーム。大慣性で反動と被弾に強い。',
+    name: '甲虫型・重装カブト要塞',
+    shortName: '甲虫・重装',
+    originTag: '🪲 甲虫型 • SiC重装甲',
+    description: '炭化ケイ素セラミック外骨格と巨大な頭角・重油圧4脚を備えたカブトムシ型重装ロボット。最高クラスの装甲と大慣性で反動も被弾も受け止める。',
     unlockCost: 4,
     mass: 142,
     inertiaBase: 44,
@@ -67,14 +99,14 @@ export const FRAMES: Record<FrameId, FramePart> = {
     armorMitigation: 0.21,
     stabilityBonus: 0.12,
     radius: 19,
-    shape: 'oct',
+    shape: 'beetle',
   },
   stealth_comp: {
     id: 'stealth_comp',
-    name: 'ステルス全翼複合フレーム',
-    shortName: 'ステルス全翼',
-    originTag: '🇺🇸🇨🇳 RQ-170 / GJ-11系',
-    description: '電波吸収楔形ボディの超軽量低RCS機体。低耐久だが小投影面積により敵の照準精度を乱す。',
+    name: '蝠翼型・ステルス奇襲フレーム',
+    shortName: '蝠翼・隠密',
+    originTag: '🦇 蝠翼型 • 低RCS隠密',
+    description: '電波吸収ファセット翼膜と大型音響耳を持つコウモリ／エイ型ロボット。極小の投影面積とステルス形状で敵の照準精度を大きく乱す。',
     unlockCost: 6,
     mass: 54,
     inertiaBase: 15,
@@ -83,14 +115,14 @@ export const FRAMES: Record<FrameId, FramePart> = {
     stabilityBonus: -0.04,
     evasionSpreadPenalty: 0.09,
     radius: 12.5,
-    shape: 'wedge',
+    shape: 'bat',
   },
   gyro_frame: {
     id: 'gyro_frame',
-    name: 'ジャイロ安定リングフレーム',
-    shortName: 'ジャイロ安定',
-    originTag: '精密安定プラットフォーム',
-    description: '外周リング型CMG安定器を内蔵した精密機枠。重砲や散弾の高反動制御に特化。',
+    name: '蜘蛛型・多脚ジャイロ砲台',
+    shortName: '蜘蛛型・多脚',
+    originTag: '🕷 蜘蛛型 • 6脚CMG砲台',
+    description: '6本の高関節クモ脚と中央リング型CMG安定器を融合した多脚砲台ロボット。あらゆる重砲・散弾の強烈な反動をほぼ完全に抑え込む。',
     unlockCost: 8,
     mass: 112,
     inertiaBase: 40,
@@ -98,14 +130,14 @@ export const FRAMES: Record<FrameId, FramePart> = {
     armorMitigation: 0.12,
     stabilityBonus: 0.24,
     radius: 16.5,
-    shape: 'ring',
+    shape: 'arachnid',
   },
   orbital_ti: {
     id: 'orbital_ti',
-    name: '軌道試験チタンフレーム',
-    shortName: '軌道チタン',
-    originTag: '🛰 LEO 宇宙機構造',
-    description: '中空チタン合金格子と表面放熱パネルを備えた上位汎用機枠。高耐久かつ放熱に優れる。',
+    name: '機神型・軌道チタン人型フレーム',
+    shortName: '機神・軌道人型',
+    originTag: '🪽 機神型 • 軌道戦人型',
+    description: '中空チタン骨格と4枚の展開式AMBACウィングバインダーを備えた上位軌道戦人型ロボット。高耐久・高放熱・洗練された3D機動を兼ね備える。',
     unlockCost: 10,
     mass: 114,
     inertiaBase: 34,
@@ -114,7 +146,7 @@ export const FRAMES: Record<FrameId, FramePart> = {
     stabilityBonus: 0.08,
     coolingBonus: 3.6,
     radius: 17,
-    shape: 'truss',
+    shape: 'seraph',
   },
 };
 
@@ -212,7 +244,7 @@ export const MOTORS: Record<MotorId, MotorPart> = {
     id: 'pde_combustor',
     name: 'パルスデトネーション燃焼機関',
     shortName: 'PDE爆轟機関',
-    originTag: '🇺🇦🇺🇸 高速巡航ドローン系',
+    originTag: '🇺🇦🇺🇸 高速巡航パルス機関',
     description: '間欠爆轟サイクルによる極限加速機関。全モーター最強の推力を得るが高発熱と移動時振動が発生。',
     unlockCost: 9,
     mass: 26,
@@ -337,7 +369,7 @@ export const PROPULSORS: Record<PropulsorId, PropulsorPart> = {
 };
 
 // =========================================================================
-// 4. 武装 (International UAV Arsenal — uavs.fyi/models 準拠) — 16種
+// 4. 武装 (Tactical Robot Arsenal — 各国実在兵装準拠) — 16種
 // =========================================================================
 export const WEAPONS: Record<WeaponId, WeaponPart> = {
   autocannon_20: {
@@ -388,7 +420,7 @@ export const WEAPONS: Record<WeaponId, WeaponPart> = {
     id: 'gau19_rotary',
     name: 'GAU-19系 3砲身ロータリー機銃',
     shortName: '3砲身ガトリング',
-    originTag: '🇺🇸 US • 武装UAVガトリング',
+    originTag: '🇺🇸 US • 3砲身回転ガトリング',
     description: '毎秒11発を超える超高連射の3砲身ガトリング。弾幕で敵の姿勢を崩し続けるが急速発熱に注意。',
     unlockCost: 4,
     kind: 'ballistic',
@@ -432,8 +464,8 @@ export const WEAPONS: Record<WeaponId, WeaponPart> = {
     id: 'airburst_30',
     name: '30mm プログラム空中炸裂砲',
     shortName: '30mm空中炸裂砲',
-    originTag: '🇩🇪🇺🇦 DE-UA • 対UAV近接信管',
-    description: '目標近傍または着弾で破片爆発(AoE)を起こす対ドローン迎撃砲。高速機動する敵にも掠り弾で削れる。',
+    originTag: '🇩🇪🇺🇦 DE-UA • 対空近接信管砲',
+    description: '目標近傍または着弾で破片爆発(AoE)を起こす対高速機迎撃砲。高速機動する敵にも掠り弾で削れる。',
     unlockCost: 5,
     kind: 'explosive',
     mass: 28,
@@ -527,7 +559,7 @@ export const WEAPONS: Record<WeaponId, WeaponPart> = {
     name: 'MAM-L スマート微小型滑空弾',
     shortName: 'MAM-L滑空弾',
     originTag: '🇹🇷 TR • Bayraktar TB2 / Akıncı',
-    description: 'トルコUCAVの代名詞たる精密レーザー滑空弾。低反動・高威力・広範囲爆風で遠中距離から確実に仕留める。',
+    description: '精密レーザー誘導滑空弾。低反動・高威力・広範囲爆風で遠中距離から確実に仕留める。',
     unlockCost: 7,
     kind: 'explosive',
     mass: 33,
@@ -931,7 +963,7 @@ export const BATTERIES: Record<BatteryId, BatteryPart> = {
     id: 'fuel_cell_hb',
     name: '水素燃料電池ハイブリッド電源',
     shortName: '燃料電池HB',
-    originTag: '🇯🇵🇩🇪 長時間滞空UAV系',
+    originTag: '🇯🇵🇩🇪 長時間稼働ハイブリッド電源',
     description: '水素カートリッジ併用による超大容量(225)＆安定供給。エンドレスWave戦や高消費ビルドの柱。',
     unlockCost: 6,
     mass: 21,
@@ -1035,12 +1067,12 @@ export const PART_CATEGORY_META: {
   shortLabel: string;
   group: string;
 }[] = [
+  { id: 'frame', label: '機体ボディ', shortLabel: '形態', group: '構造' },
   { id: 'weapon', label: '武装', shortLabel: '武装', group: '攻撃' },
-  { id: 'frame', label: 'フレーム', shortLabel: '機枠', group: '構造' },
-  { id: 'motor', label: 'モーター', shortLabel: '駆動', group: '推進' },
-  { id: 'propulsor', label: 'プロペラ/ノズル', shortLabel: '推進器', group: '推進' },
+  { id: 'motor', label: '駆動モーター', shortLabel: '駆動', group: '推進' },
+  { id: 'propulsor', label: '推進パック', shortLabel: '推進器', group: '推進' },
   { id: 'sensor', label: 'センサー/FCS', shortLabel: '照準', group: '電子' },
-  { id: 'avionics', label: 'FC/ジャイロ', shortLabel: '制御', group: '電子' },
+  { id: 'avionics', label: '姿勢制御AI', shortLabel: '制御', group: '電子' },
   { id: 'battery', label: 'バッテリー', shortLabel: '電源', group: '熱電' },
   { id: 'cooling', label: '冷却装置', shortLabel: '冷却', group: '熱電' },
 ];
@@ -1057,7 +1089,7 @@ export const DEFAULT_LOADOUT: Loadout = {
 };
 
 export const INITIAL_UNLOCKED_PARTS: UnlockedParts = {
-  frames: ['alli_std'],
+  frames: ['alli_std', 'beast_quad', 'insect_mantis'],
   motors: ['bldc_outrunner'],
   propulsors: ['ducted_quad_fan'],
   weapons: ['autocannon_20'],

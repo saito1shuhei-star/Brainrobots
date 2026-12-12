@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ARENA_HEIGHT, ARENA_WIDTH } from '../data/missions';
 import { getLoadoutKey } from '../data/parts';
 import {
@@ -16,6 +20,7 @@ import {
 import { clamp, computeStats } from './stats';
 import { PlateauCityLayer } from './plateauCity';
 import {
+  buildAtmosphericSkyDome,
   buildProceduralEnvironmentMap,
   getSharedTextures,
 } from './textures3d';
@@ -171,10 +176,10 @@ export function computePreviewCameraDistance(
   aspect: number,
   fovDeg: number,
 ): number {
-  const fitRadius = 3.35;
+  const fitRadius = 3.85;
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
   const tanHalfH = tanHalfV * Math.max(0.4, aspect);
-  return clamp(Math.max(fitRadius / tanHalfV, fitRadius / tanHalfH) * 0.88, 6.6, 15.5);
+  return clamp(Math.max(fitRadius / tanHalfV, fitRadius / tanHalfH) * 0.88, 7.6, 17.5);
 }
 
 export function computeDryFireCameraScale(aspect: number): number {
@@ -327,8 +332,40 @@ function createSafeWebGLRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.15;
     return renderer;
+  } catch {
+    return null;
+  }
+}
+
+function createHdrBloomComposer(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.PerspectiveCamera,
+  strength = 0.42,
+  radius = 0.48,
+  threshold = 0.94,
+): EffectComposer | null {
+  try {
+    const rt = new THREE.WebGLRenderTarget(512, 512, {
+      type: THREE.HalfFloatType,
+      samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+    });
+    const composer = new EffectComposer(renderer, rt);
+    composer.setPixelRatio(renderer.getPixelRatio());
+    const renderPass = new RenderPass(scene, camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(512, 512),
+      strength,
+      radius,
+      threshold,
+    );
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+    return composer;
   } catch {
     return null;
   }
@@ -338,6 +375,7 @@ function syncWebGLSize(
   renderer: THREE.WebGLRenderer,
   camera: THREE.PerspectiveCamera,
   canvas: HTMLCanvasElement,
+  composer?: EffectComposer | null,
 ): { width: number; height: number } {
   const rect = canvas.getBoundingClientRect();
   const width = Math.max(1, Math.floor(rect.width));
@@ -346,6 +384,7 @@ function syncWebGLSize(
 
   if (renderer.getPixelRatio() !== dpr) {
     renderer.setPixelRatio(dpr);
+    composer?.setPixelRatio(dpr);
   }
   const targetW = Math.floor(width * dpr);
   const targetH = Math.floor(height * dpr);
@@ -358,6 +397,8 @@ function syncWebGLSize(
     renderer.setSize(width, height, false);
     camera.aspect = nextAspect;
     camera.updateProjectionMatrix();
+    composer?.setPixelRatio(dpr);
+    composer?.setSize(width, height);
   }
   return { width, height };
 }
@@ -385,10 +426,10 @@ function addStandardLights(
   scene: THREE.Scene,
   withShadow = false,
 ): THREE.DirectionalLight {
-  const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x101824, 0.95);
+  const hemi = new THREE.HemisphereLight(0xd8efff, 0x101a28, 1.05);
   scene.add(hemi);
 
-  const key = new THREE.DirectionalLight(0xf8fafc, 1.85);
+  const key = new THREE.DirectionalLight(0xfffaf2, 2.15);
   key.position.set(28, 56, 32);
   if (withShadow) {
     key.castShadow = true;
@@ -400,16 +441,17 @@ function addStandardLights(
     key.shadow.camera.right = bound;
     key.shadow.camera.top = bound;
     key.shadow.camera.bottom = -bound;
-    key.shadow.bias = -0.0005;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.02;
   }
   scene.add(key);
   scene.add(key.target);
 
-  const rim = new THREE.DirectionalLight(0x38bdf8, 0.72);
-  rim.position.set(-34, 24, -40);
+  const rim = new THREE.DirectionalLight(0x38bdf8, 1.05);
+  rim.position.set(-34, 26, -40);
   scene.add(rim);
 
-  const warmFill = new THREE.DirectionalLight(0xf59e0b, 0.28);
+  const warmFill = new THREE.DirectionalLight(0xf59e0b, 0.44);
   warmFill.position.set(36, 14, -28);
   scene.add(warmFill);
 
@@ -427,6 +469,7 @@ export class BattleRenderer3D {
   private onAimDelta?: (deltaYawRad: number, deltaPitchRad: number) => void;
 
   private renderer: THREE.WebGLRenderer | null;
+  private composer: EffectComposer | null = null;
   private scene: THREE.Scene;
   private fog: THREE.FogExp2;
   private camera: THREE.PerspectiveCamera;
@@ -506,6 +549,7 @@ export class BattleRenderer3D {
       this.hangarEnvMap = buildProceduralEnvironmentMap(this.renderer, 'hangar');
       this.orbitalEnvMap = buildProceduralEnvironmentMap(this.renderer, 'orbital');
       this.scene.environment = this.hangarEnvMap;
+      this.composer = createHdrBloomComposer(this.renderer, this.scene, this.camera, 0.44, 0.48, 0.94);
     }
 
     this.keyLight = addStandardLights(this.scene, true);
@@ -610,17 +654,23 @@ export class BattleRenderer3D {
     const w = ARENA_WIDTH * WORLD_SCALE; // 140m
     const h = ARENA_HEIGHT * WORLD_SCALE; // 140m
 
-    // 高精細 PBR 工業鋼板フロア
+    // 格納庫大気スカイドーム
+    this.indoorGroup.add(buildAtmosphericSkyDome(0x050912, 0x0b1626, 0x152840, 360));
+
+    // 高精細 PBR 工業鋼板フロア（法線マップ＋ウェット金属反射）
     const floorGeo = new THREE.PlaneGeometry(w, h);
     floorGeo.rotateX(-Math.PI / 2);
     const floorMat = new THREE.MeshStandardMaterial({
       color: 0xd0dce8,
-      roughness: 0.62,
-      metalness: 0.42,
-      envMapIntensity: 1.05,
+      roughness: 0.54,
+      metalness: 0.48,
+      envMapIntensity: 1.25,
     });
     if (tex.hangarFloor.map) floorMat.map = tex.hangarFloor.map;
-    if (tex.hangarFloor.bumpMap) {
+    if (tex.hangarFloor.normalMap) {
+      floorMat.normalMap = tex.hangarFloor.normalMap;
+      floorMat.normalScale = new THREE.Vector2(0.85, 0.85);
+    } else if (tex.hangarFloor.bumpMap) {
       floorMat.bumpMap = tex.hangarFloor.bumpMap;
       floorMat.bumpScale = 0.08;
     }
@@ -629,23 +679,29 @@ export class BattleRenderer3D {
     floor.receiveShadow = true;
     this.indoorGroup.add(floor);
 
-    // 工業格納庫の外周防護壁・鉄骨支柱・上部トラス梁・天井リニアLED照明
+    // 工業格納庫の外周防護壁・鉄骨支柱・上部トラス梁・HDR天井リニアLED照明
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0x3a4a5e,
-      roughness: 0.58,
-      metalness: 0.5,
+      roughness: 0.56,
+      metalness: 0.52,
       map: tex.coverConcrete.map ?? undefined,
-      bumpMap: tex.coverConcrete.bumpMap ?? undefined,
-      bumpScale: 0.06,
+      normalMap: tex.coverConcrete.normalMap ?? undefined,
     });
     const steelMat = new THREE.MeshStandardMaterial({
       color: 0x263445,
-      roughness: 0.42,
-      metalness: 0.72,
+      roughness: 0.4,
+      metalness: 0.76,
       map: tex.armorMetal.map ?? undefined,
+      normalMap: tex.armorMetal.normalMap ?? undefined,
     });
-    const ledStripMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
-    const warnStripMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    const ledStripMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xe0f2fe).multiplyScalar(1.85),
+      toneMapped: false,
+    });
+    const warnStripMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xf59e0b).multiplyScalar(1.55),
+      toneMapped: false,
+    });
 
     const wallH = 6.5;
     const wallSpecs: [number, number, number, number][] = [
@@ -786,14 +842,17 @@ export class BattleRenderer3D {
     const w = ARENA_WIDTH * WORLD_SCALE; // 140m
     const h = ARENA_HEIGHT * WORLD_SCALE; // 140m
 
-    // 広域市街地ダークアスファルト地盤（丸の内周辺520m四方）
+    // 丸の内トワイライト大気スカイドーム
+    this.urbanGroup.add(buildAtmosphericSkyDome(0x050e22, 0x0f2442, 0x24496e, 720));
+
+    // 広域市街地ダークアスファルト地盤（丸の内周辺540m四方）
     const roadGeo = new THREE.PlaneGeometry(540, 540);
     roadGeo.rotateX(-Math.PI / 2);
     const roadMat = new THREE.MeshStandardMaterial({
       color: 0x16202e,
-      roughness: 0.82,
-      metalness: 0.22,
-      envMapIntensity: 0.85,
+      roughness: 0.76,
+      metalness: 0.28,
+      envMapIntensity: 0.95,
     });
     const road = new THREE.Mesh(roadGeo, roadMat);
     road.position.y = -0.08;
@@ -805,11 +864,11 @@ export class BattleRenderer3D {
     plazaGeo.rotateX(-Math.PI / 2);
     const plazaMat = new THREE.MeshStandardMaterial({
       color: 0x36475c,
-      roughness: 0.68,
-      metalness: 0.34,
+      roughness: 0.62,
+      metalness: 0.4,
       map: tex.hangarFloor.map ?? undefined,
-      bumpMap: tex.hangarFloor.bumpMap ?? undefined,
-      bumpScale: 0.05,
+      normalMap: tex.hangarFloor.normalMap ?? undefined,
+      roughnessMap: tex.hangarFloor.roughnessMap ?? undefined,
     });
     const plaza = new THREE.Mesh(plazaGeo, plazaMat);
     plaza.position.y = 0.0;
@@ -905,9 +964,10 @@ export class BattleRenderer3D {
         metalness: 0.55,
       });
       const cyanTrimMat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: new THREE.Color(0x38bdf8).multiplyScalar(1.65),
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.86,
+        toneMapped: false,
       });
 
       for (const c of mission.covers) {
@@ -1157,6 +1217,11 @@ export class BattleRenderer3D {
         alive: drone.alive,
       });
 
+      // FPV1人称視点では背の高い人型・甲虫角などがカメラへ映り込まないよう自機メッシュのみ非表示
+      if (isPlayer && this.cameraMode === 'fpv') {
+        entry.rig.root.visible = false;
+      }
+
       if (isPlayer && drone.alive) {
         // シャドウカメラを自機周辺へ追従させて高解像度シャドウ維持
         this.keyLight.target.position.set(wPos.x, Math.max(0, worldY - 2), wPos.z);
@@ -1208,7 +1273,7 @@ export class BattleRenderer3D {
 
   private ensureBulletMesh(index: number): THREE.Mesh {
     while (this.bulletPool.length <= index) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false });
       const mesh = new THREE.Mesh(this.bulletGeo, mat);
       mesh.visible = false;
       this.scene.add(mesh);
@@ -1223,6 +1288,7 @@ export class BattleRenderer3D {
         color: 0xf59e0b,
         transparent: true,
         opacity: 0.9,
+        toneMapped: false,
       });
       const mesh = new THREE.Mesh(this.particleGeo, mat);
       mesh.visible = false;
@@ -1259,6 +1325,7 @@ export class BattleRenderer3D {
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        toneMapped: false,
       });
       const mesh = new THREE.Mesh(this.ringGeo, mat);
       mesh.visible = false;
@@ -1294,7 +1361,7 @@ export class BattleRenderer3D {
         const s = p.radius > 3.2 ? 1.65 : 1.1;
         mesh.scale.set(s * 1.4, s, s);
       }
-      (mesh.material as THREE.MeshBasicMaterial).color.set(p.color);
+      (mesh.material as THREE.MeshBasicMaterial).color.set(p.color).multiplyScalar(p.kind === 'laser' ? 2.4 : 1.85);
     }
     for (let i = projs.length; i < this.bulletPool.length; i++) {
       this.bulletPool[i].visible = false;
@@ -1318,7 +1385,7 @@ export class BattleRenderer3D {
         const expand = 0.9 + (1 - lifeRatio) * 8.2;
         ring.scale.setScalar(expand);
         const mat = ring.material as THREE.MeshBasicMaterial;
-        mat.color.set(p.color);
+        mat.color.set(p.color).multiplyScalar(2.1);
         mat.opacity = lifeRatio * 0.86;
         if (lifeRatio > maxRingFlash) {
           maxRingFlash = lifeRatio;
@@ -1350,7 +1417,7 @@ export class BattleRenderer3D {
             : p.size * 0.3 + (p.kind === 'smoke' ? (1 - lifeRatio) * 1.3 : 0);
         mesh.scale.setScalar(Math.max(0.14, sz));
         const mat = mesh.material as THREE.MeshBasicMaterial;
-        mat.color.set(p.color);
+        mat.color.set(p.color).multiplyScalar(p.kind === 'smoke' ? 0.9 : 1.75);
         mat.opacity = lifeRatio * (p.kind === 'trail' ? 0.62 : 0.88);
       }
     }
@@ -2267,12 +2334,17 @@ export class BattleRenderer3D {
         this.renderer,
         this.camera,
         this.webglCanvas,
+        this.composer,
       );
       this.updateCamera(state);
       if (this.currentEnv === 'urban' && this.plateauCity) {
         this.plateauCity.update(this.camera, this.renderer, 1 / 60);
       }
-      this.renderer.render(this.scene, this.camera);
+      if (this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
       this.renderHudOverlay(state, width, height);
     } else {
       const rect = this.hudCanvas.getBoundingClientRect();
@@ -2292,15 +2364,18 @@ export class BattleRenderer3D {
 export class CustomPreview3D {
   private canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer | null;
+  private composer: EffectComposer | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private turntable = new THREE.Group();
+  private techRing: THREE.Object3D | null = null;
+  private dustMotes: THREE.Points | null = null;
   private rig: DroneMeshRig | null = null;
   private loadoutKey = '';
   private screenOffsetX: number;
 
   private userAngle = -Math.PI / 5;
-  private userPitch = 0.4;
+  private userPitch = 0.34;
   private dragging = false;
   private lastX = 0;
   private lastY = 0;
@@ -2310,61 +2385,163 @@ export class CustomPreview3D {
     this.canvas = canvas;
     this.screenOffsetX = options.screenOffsetX ?? 0;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x09111b);
+    this.scene.background = new THREE.Color(0x070e1a);
+    this.scene.fog = new THREE.FogExp2(0x0a1524, 0.022);
+    this.scene.add(buildAtmosphericSkyDome(0x040812, 0x0b1729, 0x18314f, 44));
 
     this.camera = new THREE.PerspectiveCamera(36, 1.8, 0.2, 80);
     this.renderer = createSafeWebGLRenderer(canvas);
     if (this.renderer) {
-      this.scene.environment = buildProceduralEnvironmentMap(this.renderer, 'hangar');
+      this.scene.environment = buildProceduralEnvironmentMap(this.renderer, 'showroom');
+      this.composer = createHdrBloomComposer(this.renderer, this.scene, this.camera, 0.42, 0.5, 0.92);
     }
     const light = addStandardLights(this.scene, true);
     light.position.set(8, 14, 10);
+    light.intensity = 2.35;
     light.shadow.camera.left = -8;
     light.shadow.camera.right = 8;
     light.shadow.camera.top = 8;
     light.shadow.camera.bottom = -8;
     light.shadow.camera.near = 1;
     light.shadow.camera.far = 40;
-    light.shadow.mapSize.set(1024, 1024);
+    light.shadow.mapSize.set(2048, 2048);
+
+    // シネマティック床下シアンアップライト＋逆光スポット＋暖色リム
+    const underLight = new THREE.PointLight(0x38bdf8, 6.5, 11, 1.8);
+    underLight.position.set(0, 0.35, 0);
+    const rimSpot = new THREE.SpotLight(0x22d3ee, 18, 24, 0.55, 0.65, 1.2);
+    rimSpot.position.set(-6, 7.5, -6.5);
+    rimSpot.target.position.set(0, 1.6, 0);
+    const warmEdge = new THREE.PointLight(0xf59e0b, 7.5, 16, 1.5);
+    warmEdge.position.set(5.5, 2.2, -4.5);
+    this.scene.add(underLight, rimSpot, rimSpot.target, warmEdge);
 
     const tex = getSharedTextures();
-    const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.0, 3.3, 0.26, 36),
+    // 多層メカ発進ターンテーブル（ミラーメタリック＋法線マップ＋HDR発光リング）
+    const basePlinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.45, 3.85, 0.22, 48),
       new THREE.MeshStandardMaterial({
-        color: 0x3a4a5e,
-        roughness: 0.42,
-        metalness: 0.65,
+        color: 0x1b2636,
+        roughness: 0.34,
+        metalness: 0.82,
         map: tex.armorMetal.map ?? undefined,
-        bumpMap: tex.armorMetal.bumpMap ?? undefined,
-        bumpScale: 0.03,
+        normalMap: tex.armorMetal.normalMap ?? undefined,
       }),
     );
-    pad.position.y = -0.13;
+    basePlinth.position.y = -0.24;
+    basePlinth.receiveShadow = true;
+
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.96, 3.18, 0.16, 48),
+      new THREE.MeshPhysicalMaterial({
+        color: 0x2f3e52,
+        roughness: 0.24,
+        metalness: 0.78,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.18,
+        map: tex.armorMetal.map ?? undefined,
+        normalMap: tex.armorMetal.normalMap ?? undefined,
+      }),
+    );
+    pad.position.y = -0.08;
     pad.receiveShadow = true;
 
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(2.82, 2.98, 48),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide }),
+    const outerGlowRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.86, 2.98, 64),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x22d3ee).multiplyScalar(1.9),
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
     );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.02;
+    outerGlowRing.rotation.x = -Math.PI / 2;
+    outerGlowRing.position.y = 0.015;
+
+    // 回転するホログラム方位目盛りリング
+    const techGroup = new THREE.Group();
+    techGroup.position.y = 0.025;
+    const tickMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x38bdf8).multiplyScalar(1.5),
+      transparent: true,
+      opacity: 0.72,
+      toneMapped: false,
+    });
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const isMajor = i % 6 === 0;
+      const tick = new THREE.Mesh(
+        new THREE.BoxGeometry(isMajor ? 0.34 : 0.16, 0.015, isMajor ? 0.06 : 0.03),
+        tickMat,
+      );
+      tick.position.set(Math.cos(ang) * 2.45, 0, Math.sin(ang) * 2.45);
+      tick.rotation.y = -ang;
+      techGroup.add(tick);
+    }
+    this.techRing = techGroup;
+
+    // 4基のハンガー固定アンカーパイロン
+    const pylonMat = new THREE.MeshStandardMaterial({
+      color: 0x243142,
+      roughness: 0.38,
+      metalness: 0.78,
+    });
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xf59e0b).multiplyScalar(1.8),
+      toneMapped: false,
+    });
+    for (let i = 0; i < 4; i++) {
+      const ang = (i * Math.PI) / 2 + Math.PI / 4;
+      const px = Math.cos(ang) * 3.45;
+      const pz = Math.sin(ang) * 3.45;
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 0.32), pylonMat);
+      pylon.position.set(px, 0.06, pz);
+      pylon.rotation.y = -ang;
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.24), beaconMat);
+      lamp.position.set(px - Math.cos(ang) * 0.2, 0.2, pz - Math.sin(ang) * 0.2);
+      lamp.rotation.y = -ang;
+      this.scene.add(pylon, lamp);
+    }
 
     const deck = new THREE.Mesh(
-      new THREE.PlaneGeometry(32, 32),
+      new THREE.PlaneGeometry(36, 36),
       new THREE.MeshStandardMaterial({
-        color: 0x6b7c8f,
-        roughness: 0.65,
-        metalness: 0.4,
+        color: 0x5c7088,
+        roughness: 0.42,
+        metalness: 0.58,
         map: tex.hangarFloor.map ?? undefined,
-        bumpMap: tex.hangarFloor.bumpMap ?? undefined,
-        bumpScale: 0.05,
+        normalMap: tex.hangarFloor.normalMap ?? undefined,
+        roughnessMap: tex.hangarFloor.roughnessMap ?? undefined,
       }),
     );
     deck.rotation.x = -Math.PI / 2;
-    deck.position.y = -0.26;
+    deck.position.y = -0.35;
     deck.receiveShadow = true;
 
-    this.scene.add(pad, ring, deck, this.turntable);
+    // ハンガー大気ダストモート
+    const moteCount = 140;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      const a = ((i * 53.7) % 1) * Math.PI * 2;
+      const rad = 1.2 + ((i * 31.3) % 1) * 7.5;
+      motePos[i * 3] = Math.cos(a) * rad;
+      motePos[i * 3 + 1] = 0.2 + ((i * 19.1) % 1) * 4.8;
+      motePos[i * 3 + 2] = Math.sin(a) * rad;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    this.dustMotes = new THREE.Points(
+      moteGeo,
+      new THREE.PointsMaterial({
+        color: 0xbae6fd,
+        size: 0.055,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+
+    this.scene.add(basePlinth, pad, outerGlowRing, techGroup, deck, this.dustMotes, this.turntable);
     this.bindDrag();
   }
 
@@ -2439,8 +2616,16 @@ export class CustomPreview3D {
       });
     }
 
+    if (this.techRing) {
+      this.techRing.rotation.y = this.elapsed * 0.22;
+    }
+    if (this.dustMotes) {
+      this.dustMotes.rotation.y = -this.elapsed * 0.045;
+      this.dustMotes.position.y = Math.sin(this.elapsed * 0.6) * 0.14;
+    }
+
     if (this.renderer) {
-      syncWebGLSize(this.renderer, this.camera, this.canvas);
+      syncWebGLSize(this.renderer, this.camera, this.canvas, this.composer);
     }
 
     const dist = computePreviewCameraDistance(this.camera.aspect, this.camera.fov);
@@ -2454,13 +2639,17 @@ export class CustomPreview3D {
 
     this.camera.position.set(
       Math.cos(this.userAngle) * horiz + shiftX,
-      1.35 + Math.sin(this.userPitch) * dist,
+      1.85 + Math.sin(this.userPitch) * dist,
       Math.sin(this.userAngle) * horiz + shiftZ,
     );
-    this.camera.lookAt(shiftX, 1.35, shiftZ);
+    this.camera.lookAt(shiftX, 1.85, shiftZ);
 
     if (this.renderer) {
-      this.renderer.render(this.scene, this.camera);
+      if (this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     }
   }
 }
@@ -2472,6 +2661,7 @@ export class DryFireBench3D {
   private webglCanvas: HTMLCanvasElement;
   private graphCanvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer | null;
+  private composer: EffectComposer | null = null;
   private scene: THREE.Scene;
   private fog: THREE.FogExp2;
   private camera: THREE.PerspectiveCamera;
@@ -2499,7 +2689,8 @@ export class DryFireBench3D {
     this.camera = new THREE.PerspectiveCamera(38, 1.5, 0.2, 80);
     this.renderer = createSafeWebGLRenderer(webglCanvas);
     if (this.renderer) {
-      this.scene.environment = buildProceduralEnvironmentMap(this.renderer, 'hangar');
+      this.scene.environment = buildProceduralEnvironmentMap(this.renderer, 'showroom');
+      this.composer = createHdrBloomComposer(this.renderer, this.scene, this.camera, 0.38, 0.46, 0.94);
     }
     this.keyLight = addStandardLights(this.scene, true);
     this.keyLight.position.set(8, 14, 10);
@@ -2510,18 +2701,19 @@ export class DryFireBench3D {
       new THREE.PlaneGeometry(24, 24),
       new THREE.MeshStandardMaterial({
         color: 0x7c8ea0,
-        roughness: 0.62,
-        metalness: 0.42,
+        roughness: 0.52,
+        metalness: 0.5,
         map: tex.hangarFloor.map ?? undefined,
-        bumpMap: tex.hangarFloor.bumpMap ?? undefined,
-        bumpScale: 0.05,
+        normalMap: tex.hangarFloor.normalMap ?? undefined,
+        roughnessMap: tex.hangarFloor.roughnessMap ?? undefined,
       }),
     );
     this.benchFloor.rotation.x = -Math.PI / 2;
     this.benchFloor.receiveShadow = true;
     this.scene.add(this.benchFloor);
 
-    // 実在都市テスト飛行用グラウンド＆高度ガイドリング
+    // 実在都市テスト飛行用スカイドーム＆グラウンド
+    this.urbanGroup.add(buildAtmosphericSkyDome(0x050e22, 0x0f2442, 0x24496e, 720));
     const urbanRoad = new THREE.Mesh(
       new THREE.PlaneGeometry(540, 540),
       new THREE.MeshStandardMaterial({
@@ -2627,7 +2819,7 @@ export class DryFireBench3D {
       Math.min(0.18, Math.abs(sim.omega) * 0.065);
 
     if (this.renderer) {
-      syncWebGLSize(this.renderer, this.camera, this.webglCanvas);
+      syncWebGLSize(this.renderer, this.camera, this.webglCanvas, this.composer);
     }
 
     if (this.envMode === 'plateau') {
@@ -2667,6 +2859,9 @@ export class DryFireBench3D {
           alive: true,
         });
         this.rig.root.position.y = flight.y;
+        if (this.cameraView === 'fpv') {
+          this.rig.root.visible = false;
+        }
       }
 
       if (this.cameraView === 'fpv') {
@@ -2754,7 +2949,11 @@ export class DryFireBench3D {
     }
 
     if (this.renderer) {
-      this.renderer.render(this.scene, this.camera);
+      if (this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     }
 
     this.renderGraphOverlay(sim);

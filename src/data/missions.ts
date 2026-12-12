@@ -48,9 +48,9 @@ export const ENDLESS_MISSION_DEF: MissionDef = {
   id: ENDLESS_MISSION_ID,
   order: 99,
   title: 'ENDLESS：エンドレス模擬戦',
-  subtitle: '広大アリーナ無限Wave連戦・各国UCAV武装出現',
+  subtitle: '広大アリーナ無限Wave連戦・全8形態ロボ＆各国兵装出現',
   description:
-    '試験03クリアで解放。140m級アリーナでWave突破ごとに機体を一部回復しながら、各国武装を搭載した敵無人機群を自らの操縦で迎え撃ちます。',
+    '試験03クリアで解放。140m級立体アリーナでWave突破ごとに機体を一部回復しながら、人型・獣型・虫型・多脚型など多彩な敵ロボット編隊を迎え撃ちます。',
   requiredMissionId: 'ace_duel',
   rewardExpWin: 45,
   rewardExpLoss: 35,
@@ -67,9 +67,9 @@ export const MISSIONS: MissionDef[] = [
     id: 'urban_trial',
     order: 0,
     title: '試験U：市街地戦術試験（URBAN / PLATEAU）',
-    subtitle: '実在都市3Dモデル（丸の内）・立体ビル遮蔽戦',
+    subtitle: '実在都市3Dモデル（丸の内）・獣型／虫型／人型3機編隊',
     description:
-      '国土交通省 PLATEAU 3D Tiles（東京都千代田区丸の内）を舞台にした立体市街地戦。高層ビル群と街区遮蔽物を活かして3機の戦術無人機編隊を撃破せよ（初回から出撃可）。',
+      '国土交通省 PLATEAU 3D Tiles（東京都千代田区丸の内）を舞台にした立体市街地戦。高層ビル群の上空を3次元に飛び回り、獣型・虫型・人型の3機ロボット編隊を撃破せよ（初回から出撃可）。',
     environment: 'urban',
     rewardExpWin: 135,
     rewardExpLoss: 60,
@@ -90,11 +90,11 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'URB-01',
-        name: '市街地FPV偵察機',
+        name: '獣型・市街地高速偵察ロボ',
         role: 'scout',
         threatRating: 2.3,
         loadout: makeLoadout({
-          frameId: 'cfrp_light',
+          frameId: 'beast_quad',
           motorId: 'high_kv_race',
           propulsorId: 'triblade_carbon',
           weaponId: 'gau19_rotary',
@@ -109,11 +109,11 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'URB-02',
-        name: '対UAV空中炸裂遊撃機',
+        name: '虫型・空中炸裂遊撃ロボ',
         role: 'rifleman',
         threatRating: 3.1,
         loadout: makeLoadout({
-          frameId: 'stealth_comp',
+          frameId: 'insect_mantis',
           motorId: 'halbach_servo',
           propulsorId: 'impeller_rcs_pack',
           weaponId: 'airburst_30',
@@ -129,7 +129,7 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'URB-03',
-        name: '屋上制圧MAM-L支援機',
+        name: '人型・屋上制圧支援ロボ',
         role: 'heavy_gunner',
         threatRating: 3.7,
         loadout: makeLoadout({
@@ -153,9 +153,9 @@ export const MISSIONS: MissionDef[] = [
     id: 'formation_std',
     order: 1,
     title: '試験01：対抗2機編隊（標準）',
-    subtitle: '軽装FPVスカウト ＋ 中距離精密支援機',
+    subtitle: '獣型高速スカウト ＋ 虫型中距離精密ロボ',
     description:
-      '広大な大型テストハンガーでの基本実戦操縦試験。遮蔽物を使って射線を切り、ブースト回避と射撃で2機編隊を撃破せよ。',
+      '広大な大型テストハンガーでの基本3D操縦試験。遮蔽物の上下左右を立体的に使って射線を切り、獣型・虫型の2機編隊を撃破せよ。',
     rewardExpWin: 70,
     rewardExpLoss: 34,
     rewardTokensWin: 2,
@@ -173,11 +173,11 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'E-01',
-        name: '軽装FPVスカウト機',
+        name: '獣型・軽装スカウトロボ',
         role: 'scout',
         threatRating: 1.4,
         loadout: makeLoadout({
-          frameId: 'cfrp_light',
+          frameId: 'beast_quad',
           motorId: 'high_kv_race',
           propulsorId: 'triblade_carbon',
           weaponId: 'autocannon_20',
@@ -191,11 +191,11 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'E-02',
-        name: '汎用マークスマン支援機',
+        name: '虫型・精密狙撃支援ロボ',
         role: 'rifleman',
         threatRating: 2.2,
         loadout: makeLoadout({
-          frameId: 'cfrp_light',
+          frameId: 'insect_mantis',
           motorId: 'bldc_outrunner',
           propulsorId: 'ducted_quad_fan',
           weaponId: 'burst_127',
@@ -213,9 +213,9 @@ export const MISSIONS: MissionDef[] = [
     id: 'heavy_pair',
     order: 2,
     title: '試験02：重装砲撃ペア',
-    subtitle: 'SiCガトリング前衛 ＋ MAM-L滑空爆撃機',
+    subtitle: '甲虫型重装ガトリング要塞 ＋ 鳥型滑空爆撃ラプター',
     description:
-      '重装ガトリング前衛とトルコ系MAM-L精密滑空弾機のコンビ。広大なアリーナの両翼から遮蔽物を伝って回り込み、後方支援機を先に仕留めよ。',
+      '重装カブト要塞ロボと高速ラプター滑空弾ロボのコンビ。広大なアリーナの両翼・上空から回り込み、後方支援機を先に仕留めよ。',
     requiredMissionId: 'formation_std',
     rewardExpWin: 95,
     rewardExpLoss: 45,
@@ -235,7 +235,7 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'E-03',
-        name: '装甲ガトリング前衛機',
+        name: '甲虫型・重装ガトリング要塞',
         role: 'rifleman',
         threatRating: 2.0,
         loadout: makeLoadout({
@@ -253,11 +253,11 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'E-04',
-        name: 'MAM-L滑空支援機',
+        name: '鳥型・滑空支援ラプター',
         role: 'heavy_gunner',
         threatRating: 3.6,
         loadout: makeLoadout({
-          frameId: 'alli_std',
+          frameId: 'cfrp_light',
           motorId: 'micro_turboshaft',
           propulsorId: 'ducted_quad_fan',
           weaponId: 'mam_l_glide',
@@ -296,7 +296,7 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'EX-01',
-        name: '高熟練評価機・蒼',
+        name: '人型・高熟練エースロボ「蒼」',
         role: 'ace_duelist',
         threatRating: 4.5,
         loadout: makeLoadout({
@@ -342,7 +342,7 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'B-01',
-        name: 'Vampire近接爆撃機',
+        name: '鳥型・近接爆撃ラプター',
         role: 'scout',
         threatRating: 2.8,
         loadout: makeLoadout({
@@ -361,7 +361,7 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'B-02',
-        name: '徘徊子機ステルス機',
+        name: '蝠翼型・徘徊子機ステルスロボ',
         role: 'rifleman',
         threatRating: 2.7,
         loadout: makeLoadout({
@@ -380,11 +380,11 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'B-03',
-        name: 'APKWSロケット支援機',
+        name: '虫型・誘導ロケット支援ロボ',
         role: 'heavy_gunner',
         threatRating: 3.9,
         loadout: makeLoadout({
-          frameId: 'alli_std',
+          frameId: 'insect_mantis',
           motorId: 'hall_ion_core',
           propulsorId: 'ion_grid_emitter',
           weaponId: 'apkws_rocket',
@@ -425,7 +425,7 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'L-01',
-        name: 'ステルスHPM電子戦機',
+        name: '蝠翼型・ステルスHPM電子戦ロボ',
         role: 'ace_duelist',
         threatRating: 4.4,
         loadout: makeLoadout({
@@ -446,11 +446,11 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'H-02',
-        name: '軌道チタンBA-7重攻撃機',
+        name: '蜘蛛型・多脚BA-7重砲台ロボ',
         role: 'heavy_gunner',
         threatRating: 4.2,
         loadout: makeLoadout({
-          frameId: 'orbital_ti',
+          frameId: 'gyro_frame',
           motorId: 'micro_turboshaft',
           propulsorId: 'coaxial_contra',
           weaponId: 'ba7_tandem',
@@ -492,7 +492,7 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'CMD-00',
-        name: '戦術司令試験機・零',
+        name: '機神型・軌道レーザー司令ロボ「零」',
         role: 'ace_duelist',
         threatRating: 5.4,
         loadout: makeLoadout({
@@ -513,7 +513,7 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'GRD-1',
-        name: 'ブリムストーン護衛前衛機',
+        name: '甲虫型・ブリムストーン重装護衛',
         role: 'scout',
         threatRating: 3.2,
         loadout: makeLoadout({
@@ -533,7 +533,7 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'GRD-2',
-        name: 'スパイクNLOS長距離護衛機',
+        name: '蜘蛛型・スパイクNLOS長距離砲台',
         role: 'heavy_gunner',
         threatRating: 4.0,
         loadout: makeLoadout({
@@ -582,7 +582,7 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'ORB-01',
-        name: '低軌道レーザー司令機',
+        name: '機神型・低軌道レーザー司令ロボ',
         role: 'ace_duelist',
         threatRating: 5.8,
         loadout: makeLoadout({
@@ -604,7 +604,7 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'ORB-02',
-        name: '軌道ステルスHPM遊撃機',
+        name: '蝠翼型・軌道ステルスHPM遊撃ロボ',
         role: 'scout',
         threatRating: 3.8,
         loadout: makeLoadout({
@@ -626,7 +626,7 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'ORB-03',
-        name: '無重力コイル＆誘導支援機',
+        name: '蜘蛛型・無重力コイル砲台ロボ',
         role: 'heavy_gunner',
         threatRating: 4.4,
         loadout: makeLoadout({
@@ -673,8 +673,10 @@ export function isEndlessUnlocked(records: Record<string, MissionRecord>): boole
 }
 
 const ENDLESS_FRAMES: FrameId[] = [
-  'cfrp_light',
   'alli_std',
+  'beast_quad',
+  'insect_mantis',
+  'cfrp_light',
   'sic_heavy',
   'stealth_comp',
   'gyro_frame',

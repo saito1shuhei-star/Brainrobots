@@ -252,7 +252,7 @@ function isPartEquippedInCategory(
 export class CustomView {
   private root: HTMLElement;
   private callbacks: CustomViewCallbacks;
-  private category: PartCategory = 'weapon';
+  private category: PartCategory = 'frame';
   private statsMode: 'specs' | 'math' = 'specs';
   private guideExpanded = false;
   private inspectedPart: { category: PartCategory; partId: AnyPartId } | null = null;
