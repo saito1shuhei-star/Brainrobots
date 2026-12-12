@@ -80,7 +80,7 @@ export class HomeView {
             <section class="home-mission-card glass-panel" aria-label="出撃ミッション選択">
               <div class="home-section-head">
                 <h2>出撃ミッション</h2>
-                <span class="home-section-kicker">140m ARENA / LEO</span>
+                <span class="home-section-kicker">URBAN / 140m / LEO</span>
               </div>
               <div class="mission-list home-mission-list" data-role="home-missions"></div>
               <p class="mission-desc home-mission-desc" data-role="home-mission-desc"></p>
@@ -212,7 +212,9 @@ export class HomeView {
       const rec = save.missionRecords[m.id];
       const selected = m.id === save.selectedMissionId ? 'selected' : '';
       const orbitalClass = m.environment === 'orbital' ? 'orbital' : '';
-      const prefix = m.environment === 'orbital' ? '🛰 ' : '';
+      const urbanClass = m.environment === 'urban' ? 'urban' : '';
+      const prefix =
+        m.environment === 'orbital' ? '🛰 ' : m.environment === 'urban' ? '🏙 ' : '';
       const rankHtml = rec?.bestRank
         ? `<span class="rank-badge rank-${rec.bestRank.toLowerCase()}">${rec.bestRank}</span>`
         : unlocked
@@ -227,7 +229,7 @@ export class HomeView {
         : `試験0${m.order - 1}クリアで解放`;
 
       return `
-        <button type="button" class="mission-card ${orbitalClass} ${selected} ${unlocked ? '' : 'locked'}" data-mission-id="${m.id}" ${unlocked ? '' : 'disabled'}>
+        <button type="button" class="mission-card ${orbitalClass} ${urbanClass} ${selected} ${unlocked ? '' : 'locked'}" data-mission-id="${m.id}" ${unlocked ? '' : 'disabled'}>
           <div class="mission-row-top">
             <span class="mission-title">${prefix}${escapeHtml(m.title)}</span>
             ${rankHtml}

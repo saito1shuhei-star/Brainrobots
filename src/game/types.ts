@@ -90,7 +90,7 @@ export type WeaponKind =
   | 'laser'
   | 'emp';
 
-export type ArenaEnvironment = 'indoor' | 'orbital';
+export type ArenaEnvironment = 'indoor' | 'orbital' | 'urban';
 
 export interface FramePart {
   id: FrameId;
@@ -508,6 +508,7 @@ export interface BattleTelemetry {
   lockedTargetCallsign: string | null;
   isEndless: boolean;
   isOrbital: boolean;
+  isUrban: boolean;
   wave: number;
   wavesCleared: number;
   overdriveGauge: number;

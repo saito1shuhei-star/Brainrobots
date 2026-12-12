@@ -579,6 +579,24 @@ button:focus-visible {
   -webkit-backdrop-filter: blur(12px);
 }
 
+.hud-plateau-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: #a7f3d0;
+  background: rgba(10, 15, 24, 0.52);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  padding: 5px 10px;
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.hud-plateau-pill.hidden {
+  display: none;
+}
+
 .hud-slim-bars {
   pointer-events: none;
   align-self: flex-start;
@@ -930,6 +948,16 @@ button:focus-visible {
   background: rgba(14, 116, 144, 0.34);
 }
 
+.mission-card.urban {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.mission-card.urban.selected {
+  border-color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.28);
+}
+
 .mission-row-top {
   display: flex;
   justify-content: space-between;
@@ -1131,6 +1159,53 @@ button:focus-visible {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.scene-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bench-float-controls {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.bench-float-controls > * {
+  pointer-events: auto;
+}
+
+.bench-float-controls.hidden {
+  display: none;
+}
+
+.plateau-status-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: #a7f3d0;
+  background: rgba(10, 16, 26, 0.72);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.bench-cam-btn {
+  min-height: 28px;
+  font-size: 10.5px;
+  padding: 0 10px;
 }
 
 .scene-bar-title {

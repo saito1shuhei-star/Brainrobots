@@ -13,12 +13,65 @@ import {
   wrapAngle,
   type DryFireSim,
 } from './physics';
-import { clamp } from './stats';
+import { clamp, computeStats } from './stats';
+import { PlateauCityLayer } from './plateauCity';
 import {
   buildProceduralEnvironmentMap,
   getSharedTextures,
 } from './textures3d';
-import type { BattleState, DroneEntity, Loadout, MissionDef } from './types';
+import type {
+  ArenaEnvironment,
+  BattleState,
+  DroneEntity,
+  Loadout,
+  MissionDef,
+} from './types';
+
+export type BenchEnvMode = 'bench' | 'plateau';
+export type BenchCameraView = 'follow' | 'fpv';
+
+export interface UrbanFlightPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  bankRoll: number;
+  flightPitch: number;
+}
+
+/**
+ * 研究画面 PLATEAU 実在都市テスト飛行用の自律8の字旋回軌道（機体の速度・機動特性を反映）
+ */
+export function computeUrbanFlightPose(
+  elapsed: number,
+  maxSpeed: number,
+  agilityFactor: number,
+): UrbanFlightPose {
+  const speedNorm = clamp((maxSpeed / 220) * agilityFactor, 0.65, 1.55);
+  const t = elapsed * 0.28 * speedNorm;
+  const rx = 56;
+  const rz = 40;
+
+  const x = Math.sin(t) * rx;
+  const z = Math.sin(t * 2) * rz;
+  const y = 21 + Math.sin(t * 1.5) * 4.5;
+
+  const dx = Math.cos(t) * rx * 0.28 * speedNorm;
+  const dz = Math.cos(t * 2) * 2 * rz * 0.28 * speedNorm;
+  const dy = Math.cos(t * 1.5) * 1.5 * 4.5 * 0.28 * speedNorm;
+
+  const ddx = -Math.sin(t) * rx * Math.pow(0.28 * speedNorm, 2);
+  const ddz = -Math.sin(t * 2) * 4 * rz * Math.pow(0.28 * speedNorm, 2);
+
+  const yaw = Math.atan2(dz, dx);
+  const speedHoriz = Math.max(1, Math.hypot(dx, dz));
+  // 進行方向に対する横加速度から自然なバンク角を算出
+  const lateralAccel = (dx * ddz - dz * ddx) / speedHoriz;
+  const bankRoll = clamp(lateralAccel * 0.045, -0.44, 0.44);
+  const flightPitch = clamp(-dy * 0.035, -0.18, 0.18);
+
+  return { x, y, z, yaw, bankRoll, flightPitch };
+}
 
 export const WORLD_SCALE = 0.1;
 
@@ -381,13 +434,15 @@ export class BattleRenderer3D {
 
   private indoorGroup = new THREE.Group();
   private orbitalGroup = new THREE.Group();
+  private urbanGroup = new THREE.Group();
+  private plateauCity: PlateauCityLayer | null = null;
   private coversGroup = new THREE.Group();
   private floatingMarkers: THREE.Object3D[] = [];
   private orbitalDebrisMeshes: { obj: THREE.Object3D; baseY: number; phase: number }[] = [];
   private starfield: THREE.Points | null = null;
   private earthMesh: THREE.Mesh | null = null;
   private lastMissionId = '';
-  private currentOrbital = false;
+  private currentEnv: ArenaEnvironment = 'indoor';
 
   private droneRigs = new Map<string, { rig: DroneMeshRig; loadoutKey: string }>();
   private targetLockRing: THREE.Mesh;
@@ -458,8 +513,10 @@ export class BattleRenderer3D {
 
     this.buildIndoorEnvironment();
     this.buildOrbitalEnvironment();
-    this.scene.add(this.indoorGroup, this.orbitalGroup, this.coversGroup);
+    this.buildUrbanEnvironment();
+    this.scene.add(this.indoorGroup, this.orbitalGroup, this.urbanGroup, this.coversGroup);
     this.orbitalGroup.visible = false;
+    this.urbanGroup.visible = false;
 
     const lockGeo = new THREE.RingGeometry(2.2, 2.68, 32);
     lockGeo.rotateX(-Math.PI / 2);
@@ -720,18 +777,100 @@ export class BattleRenderer3D {
     this.addBoundaryHologram(this.orbitalGroup, w, h, 0x38bdf8);
   }
 
+  private buildUrbanEnvironment(): void {
+    const tex = getSharedTextures();
+    const w = ARENA_WIDTH * WORLD_SCALE; // 140m
+    const h = ARENA_HEIGHT * WORLD_SCALE; // 140m
+
+    // 広域市街地ダークアスファルト地盤（丸の内周辺520m四方）
+    const roadGeo = new THREE.PlaneGeometry(540, 540);
+    roadGeo.rotateX(-Math.PI / 2);
+    const roadMat = new THREE.MeshStandardMaterial({
+      color: 0x16202e,
+      roughness: 0.82,
+      metalness: 0.22,
+      envMapIntensity: 0.85,
+    });
+    const road = new THREE.Mesh(roadGeo, roadMat);
+    road.position.y = -0.08;
+    road.receiveShadow = true;
+    this.urbanGroup.add(road);
+
+    // 140m戦闘広場プレート（視認性の高い戦術グリッド舗装）
+    const plazaGeo = new THREE.PlaneGeometry(w, h);
+    plazaGeo.rotateX(-Math.PI / 2);
+    const plazaMat = new THREE.MeshStandardMaterial({
+      color: 0x36475c,
+      roughness: 0.68,
+      metalness: 0.34,
+      map: tex.hangarFloor.map ?? undefined,
+      bumpMap: tex.hangarFloor.bumpMap ?? undefined,
+      bumpScale: 0.05,
+    });
+    const plaza = new THREE.Mesh(plazaGeo, plazaMat);
+    plaza.position.y = 0.0;
+    plaza.receiveShadow = true;
+    this.urbanGroup.add(plaza);
+
+    // 都市広域戦術グリッドライン
+    const cityGrid = new THREE.GridHelper(420, 42, 0x38bdf8, 0x17283d);
+    cityGrid.position.y = 0.04;
+    const gridMats = Array.isArray(cityGrid.material)
+      ? cityGrid.material
+      : [cityGrid.material];
+    for (const m of gridMats) {
+      m.transparent = true;
+      m.opacity = 0.24;
+    }
+    this.urbanGroup.add(cityGrid);
+
+    this.addBoundaryHologram(this.urbanGroup, w, h, 0x38bdf8);
+  }
+
+  private ensureUrbanPlateauCity(): PlateauCityLayer {
+    if (!this.plateauCity) {
+      this.plateauCity = new PlateauCityLayer({
+        scale: 0.62,
+        clearCenterHalfSize: 78,
+        errorTarget: 16,
+      });
+      this.urbanGroup.add(this.plateauCity.root);
+    }
+    return this.plateauCity;
+  }
+
+  public getPlateauStatusLabel(): string | null {
+    if (this.currentEnv !== 'urban' || !this.plateauCity) return null;
+    return this.plateauCity.getStatusLabel();
+  }
+
   private syncEnvironmentAndCovers(mission: MissionDef): void {
-    const isOrbital = mission.environment === 'orbital';
-    if (this.currentOrbital !== isOrbital) {
-      this.currentOrbital = isOrbital;
-      this.indoorGroup.visible = !isOrbital;
-      this.orbitalGroup.visible = isOrbital;
-      const bgHex = isOrbital ? 0x02050c : 0x091019;
+    const nextEnv: ArenaEnvironment = mission.environment ?? 'indoor';
+    if (this.currentEnv !== nextEnv) {
+      this.currentEnv = nextEnv;
+      this.indoorGroup.visible = nextEnv === 'indoor';
+      this.orbitalGroup.visible = nextEnv === 'orbital';
+      this.urbanGroup.visible = nextEnv === 'urban';
+
+      const bgHex =
+        nextEnv === 'orbital'
+          ? 0x02050c
+          : nextEnv === 'urban'
+            ? 0x0c1728
+            : 0x091019;
       (this.scene.background as THREE.Color).setHex(bgHex);
       this.fog.color.setHex(bgHex);
+      this.camera.far = nextEnv === 'urban' ? 920 : 460;
+      this.camera.updateProjectionMatrix();
+
       if (this.renderer) {
-        this.scene.environment = isOrbital ? this.orbitalEnvMap : this.hangarEnvMap;
+        this.scene.environment =
+          nextEnv === 'orbital' ? this.orbitalEnvMap : this.hangarEnvMap;
       }
+    }
+
+    if (nextEnv === 'urban') {
+      this.ensureUrbanPlateauCity();
     }
 
     if (this.lastMissionId === mission.id) return;
@@ -746,7 +885,63 @@ export class BattleRenderer3D {
 
     const tex = getSharedTextures();
 
-    if (isOrbital) {
+    if (nextEnv === 'urban') {
+      // 市街地戦（URBAN TRIAL）の軽量ビル街区遮蔽ボックス（PLATEAU戦術調色と統一）
+      const bldgMat = new THREE.MeshStandardMaterial({
+        color: 0x2b3c52,
+        roughness: 0.64,
+        metalness: 0.34,
+        map: tex.coverConcrete.map ?? undefined,
+        bumpMap: tex.coverConcrete.bumpMap ?? undefined,
+        bumpScale: 0.05,
+      });
+      const roofMat = new THREE.MeshStandardMaterial({
+        color: 0x4b627d,
+        roughness: 0.45,
+        metalness: 0.55,
+      });
+      const cyanTrimMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.78,
+      });
+
+      for (const c of mission.covers) {
+        const bw = c.w * WORLD_SCALE;
+        const bd = c.h * WORLD_SCALE;
+        const bh = c.height ?? 12.0;
+        const center = arenaToWorld(c.x + c.w * 0.5, c.y + c.h * 0.5);
+
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), bldgMat);
+        tower.position.set(center.x, bh * 0.5, center.z);
+        tower.castShadow = true;
+        tower.receiveShadow = true;
+
+        const parapet = new THREE.Mesh(
+          new THREE.BoxGeometry(bw + 0.3, 0.45, bd + 0.3),
+          roofMat,
+        );
+        parapet.position.set(center.x, bh + 0.22, center.z);
+
+        const edgeRim = new THREE.Mesh(
+          new THREE.BoxGeometry(bw + 0.36, 0.16, bd + 0.36),
+          cyanTrimMat,
+        );
+        edgeRim.position.set(center.x, bh + 0.52, center.z);
+
+        // 中層フロアシアンライン（FPV距離感の目安）
+        const midBand = new THREE.Mesh(
+          new THREE.BoxGeometry(bw + 0.14, 0.14, bd + 0.14),
+          cyanTrimMat,
+        );
+        midBand.position.set(center.x, bh * 0.5, center.z);
+
+        this.coversGroup.add(tower, parapet, edgeRim, midBand);
+      }
+      return;
+    }
+
+    if (nextEnv === 'orbital') {
       const rockMat = new THREE.MeshStandardMaterial({
         color: 0x8090a2,
         roughness: 0.84,
@@ -887,7 +1082,7 @@ export class BattleRenderer3D {
       m.rotation.y = elapsed * 0.9 + i;
       m.position.y = 11.0 + Math.sin(elapsed * 2.1 + i * 1.4) * 0.55;
     }
-    if (this.currentOrbital) {
+    if (this.currentEnv === 'orbital') {
       if (this.starfield) {
         this.starfield.rotation.y = elapsed * 0.006;
       }
@@ -1189,11 +1384,16 @@ export class BattleRenderer3D {
       this.camera.near = desiredNear;
       this.camera.updateProjectionMatrix();
     }
-    this.fog.density = this.currentOrbital
-      ? 0.0012
-      : this.cameraMode === 'overview'
-        ? 0.0022
-        : 0.0036;
+    this.fog.density =
+      this.currentEnv === 'orbital'
+        ? 0.0012
+        : this.currentEnv === 'urban'
+          ? this.cameraMode === 'overview'
+            ? 0.0014
+            : 0.0022
+          : this.cameraMode === 'overview'
+            ? 0.0022
+            : 0.0036;
 
     const lockedEnemy =
       player?.targetId != null
@@ -2020,6 +2220,9 @@ export class BattleRenderer3D {
         this.webglCanvas,
       );
       this.updateCamera(state);
+      if (this.currentEnv === 'urban' && this.plateauCity) {
+        this.plateauCity.update(this.camera, this.renderer, 1 / 60);
+      }
       this.renderer.render(this.scene, this.camera);
       this.renderHudOverlay(state, width, height);
     } else {
@@ -2214,17 +2417,26 @@ export class CustomPreview3D {
 }
 
 // ============================================================
-// 3. 姿勢制御タブ用 高精細 3D 試射ベンチ
+// 3. 姿勢制御タブ用 高精細 3D 試射ベンチ ＋ PLATEAU 実在都市テスト飛行
 // ============================================================
 export class DryFireBench3D {
   private webglCanvas: HTMLCanvasElement;
   private graphCanvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer | null;
   private scene: THREE.Scene;
+  private fog: THREE.FogExp2;
   private camera: THREE.PerspectiveCamera;
+  private keyLight: THREE.DirectionalLight;
+  private benchFloor: THREE.Mesh;
+  private urbanGroup = new THREE.Group();
+  private plateauCity: PlateauCityLayer | null = null;
   private rig: DroneMeshRig | null = null;
   private loadoutKey = '';
   private elapsed = 0;
+
+  private envMode: BenchEnvMode = 'bench';
+  private cameraView: BenchCameraView = 'follow';
+  private fpvSmooth: FpvSmoothState = { yaw: 0, pitch: 0, roll: 0, initialized: false };
 
   constructor(webglCanvas: HTMLCanvasElement, graphCanvas: HTMLCanvasElement) {
     this.webglCanvas = webglCanvas;
@@ -2232,17 +2444,20 @@ export class DryFireBench3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x09111b);
+    this.fog = new THREE.FogExp2(0x0b1626, 0.0);
+    this.scene.fog = this.fog;
+
     this.camera = new THREE.PerspectiveCamera(38, 1.5, 0.2, 80);
     this.renderer = createSafeWebGLRenderer(webglCanvas);
     if (this.renderer) {
       this.scene.environment = buildProceduralEnvironmentMap(this.renderer, 'hangar');
     }
-    const light = addStandardLights(this.scene, true);
-    light.position.set(8, 14, 10);
-    light.shadow.mapSize.set(1024, 1024);
+    this.keyLight = addStandardLights(this.scene, true);
+    this.keyLight.position.set(8, 14, 10);
+    this.keyLight.shadow.mapSize.set(1024, 1024);
 
     const tex = getSharedTextures();
-    const floor = new THREE.Mesh(
+    this.benchFloor = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 24),
       new THREE.MeshStandardMaterial({
         color: 0x7c8ea0,
@@ -2253,12 +2468,90 @@ export class DryFireBench3D {
         bumpScale: 0.05,
       }),
     );
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
+    this.benchFloor.rotation.x = -Math.PI / 2;
+    this.benchFloor.receiveShadow = true;
+    this.scene.add(this.benchFloor);
+
+    // 実在都市テスト飛行用グラウンド＆高度ガイドリング
+    const urbanRoad = new THREE.Mesh(
+      new THREE.PlaneGeometry(540, 540),
+      new THREE.MeshStandardMaterial({
+        color: 0x131d2b,
+        roughness: 0.85,
+        metalness: 0.2,
+      }),
+    );
+    urbanRoad.rotation.x = -Math.PI / 2;
+    urbanRoad.position.y = -0.1;
+    urbanRoad.receiveShadow = true;
+
+    const urbanGrid = new THREE.GridHelper(360, 36, 0x38bdf8, 0x17283d);
+    urbanGrid.position.y = 0.05;
+    const gmats = Array.isArray(urbanGrid.material) ? urbanGrid.material : [urbanGrid.material];
+    for (const m of gmats) {
+      m.transparent = true;
+      m.opacity = 0.28;
+    }
+    this.urbanGroup.add(urbanRoad, urbanGrid);
+    this.urbanGroup.visible = false;
+    this.scene.add(this.urbanGroup);
 
     this.camera.position.set(2.4, 4.4, 5.8);
     this.camera.lookAt(1.2, 1.35, 0);
+  }
+
+  public setEnvMode(mode: BenchEnvMode): void {
+    if (this.envMode === mode) return;
+    this.envMode = mode;
+    const isCity = mode === 'plateau';
+    this.benchFloor.visible = !isCity;
+    this.urbanGroup.visible = isCity;
+    this.fpvSmooth.initialized = false;
+
+    if (isCity) {
+      if (!this.plateauCity) {
+        this.plateauCity = new PlateauCityLayer({
+          scale: 0.65,
+          clearCenterHalfSize: 48,
+          errorTarget: 18,
+        });
+        this.urbanGroup.add(this.plateauCity.root);
+      }
+      (this.scene.background as THREE.Color).setHex(0x0c1728);
+      this.fog.color.setHex(0x0c1728);
+      this.fog.density = 0.0021;
+      this.camera.far = 920;
+      this.camera.fov = this.cameraView === 'fpv' ? 68 : 54;
+    } else {
+      (this.scene.background as THREE.Color).setHex(0x09111b);
+      this.fog.density = 0.0;
+      this.camera.far = 80;
+      this.camera.fov = 38;
+      this.camera.rotation.order = 'XYZ';
+    }
+    this.camera.updateProjectionMatrix();
+  }
+
+  public getEnvMode(): BenchEnvMode {
+    return this.envMode;
+  }
+
+  public setCameraView(view: BenchCameraView): void {
+    this.cameraView = view;
+    this.fpvSmooth.initialized = false;
+    if (this.envMode === 'plateau') {
+      this.camera.fov = view === 'fpv' ? 68 : 54;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  public getCameraView(): BenchCameraView {
+    return this.cameraView;
+  }
+
+  public getPlateauStatusLabel(): string | null {
+    if (this.envMode !== 'plateau' || !this.plateauCity) return null;
+    return this.plateauCity.getStatusLabel();
   }
 
   public setLoadout(loadout: Loadout): void {
@@ -2284,37 +2577,132 @@ export class DryFireBench3D {
       Math.pow(instability, 1.35) * 0.3 +
       Math.min(0.18, Math.abs(sim.omega) * 0.065);
 
-    if (this.rig) {
-      updateDroneRigVisuals(this.rig, {
-        worldX: -0.6,
-        worldZ: 0,
-        angle: sim.angle,
-        pitch: sim.pitch,
-        roll: sim.roll,
-        recoilAnim: sim.recoilAnim,
-        muzzleFlash: sim.muzzleFlash,
-        hitFlash: 0,
-        thrustIntensity: 0.32,
-        rcsLeftPulse: sim.omega > 0.15 ? 0.85 : 0,
-        rcsRightPulse: sim.omega < -0.15 ? 0.85 : 0,
-        stability: sim.stability,
-        heatRatio: 0.15,
-        overheated: false,
-        overdrive: false,
-        cooling: false,
-        spreadRad,
-        elapsed: this.elapsed,
-        alive: true,
-      });
-    }
-
     if (this.renderer) {
       syncWebGLSize(this.renderer, this.camera, this.webglCanvas);
     }
 
-    const scale = computeDryFireCameraScale(this.camera.aspect);
-    this.camera.position.set(1.1 + 1.3 * scale, 1.25 + 3.15 * scale, 5.8 * scale);
-    this.camera.lookAt(1.1, 1.25, 0);
+    if (this.envMode === 'plateau') {
+      const stats = computeStats(sim.loadout, sim.control);
+      const flight = computeUrbanFlightPose(
+        this.elapsed,
+        stats.maxSpeed,
+        stats.agilityFactor,
+      );
+      const totalYaw = wrapAngle(flight.yaw + sim.angle * 0.5);
+      const totalPitch = clamp(flight.flightPitch + sim.pitch, -0.45, 0.45);
+      const totalRoll = clamp(flight.bankRoll + sim.roll, -0.52, 0.52);
+
+      if (this.rig) {
+        if (this.rig.aimCone) this.rig.aimCone.visible = false;
+        this.rig.shadowDisc.visible = false;
+        updateDroneRigVisuals(this.rig, {
+          worldX: flight.x,
+          worldZ: flight.z,
+          angle: totalYaw,
+          pitch: totalPitch,
+          roll: totalRoll,
+          recoilAnim: sim.recoilAnim,
+          muzzleFlash: sim.muzzleFlash,
+          hitFlash: 0,
+          thrustIntensity: 0.85,
+          boostIntensity: sim.active ? 0.35 : 0,
+          rcsLeftPulse: totalRoll > 0.14 || sim.omega > 0.15 ? 0.7 : 0,
+          rcsRightPulse: totalRoll < -0.14 || sim.omega < -0.15 ? 0.7 : 0,
+          stability: sim.stability,
+          heatRatio: 0.25,
+          overheated: false,
+          overdrive: false,
+          cooling: false,
+          spreadRad,
+          elapsed: this.elapsed,
+          alive: true,
+        });
+        this.rig.root.position.y = flight.y;
+      }
+
+      if (this.cameraView === 'fpv') {
+        const gimbal = 1 - stats.controlSkillFactor * 0.72;
+        const desiredPitch = clamp(-0.06 + totalPitch * 0.65 * gimbal + sim.recoilAnim * 0.045 * gimbal, -0.26, 0.26);
+        const desiredRoll = clamp(totalRoll * 0.58 * gimbal, -0.28, 0.28);
+        if (!this.fpvSmooth.initialized) {
+          this.fpvSmooth.yaw = totalYaw;
+          this.fpvSmooth.pitch = desiredPitch;
+          this.fpvSmooth.roll = desiredRoll;
+          this.fpvSmooth.initialized = true;
+        } else {
+          this.fpvSmooth.yaw = wrapAngle(
+            this.fpvSmooth.yaw + wrapAngle(totalYaw - this.fpvSmooth.yaw) * 0.35,
+          );
+          this.fpvSmooth.pitch += (desiredPitch - this.fpvSmooth.pitch) * 0.32;
+          this.fpvSmooth.roll += (desiredRoll - this.fpvSmooth.roll) * 0.32;
+        }
+
+        const noseOff = 1.65;
+        this.camera.position.set(
+          flight.x + Math.cos(totalYaw) * noseOff,
+          flight.y + 1.85,
+          flight.z + Math.sin(totalYaw) * noseOff,
+        );
+        this.camera.rotation.order = 'YXZ';
+        this.camera.rotation.set(
+          this.fpvSmooth.pitch,
+          -this.fpvSmooth.yaw - Math.PI / 2,
+          -this.fpvSmooth.roll,
+        );
+      } else {
+        this.camera.rotation.order = 'XYZ';
+        const fwdX = Math.cos(totalYaw);
+        const fwdZ = Math.sin(totalYaw);
+        const backDist = 11.5;
+        this.camera.position.set(
+          flight.x - fwdX * backDist,
+          flight.y + 4.4,
+          flight.z - fwdZ * backDist,
+        );
+        this.camera.lookAt(
+          flight.x + fwdX * 18,
+          flight.y + 1.4,
+          flight.z + fwdZ * 18,
+        );
+      }
+
+      this.camera.updateMatrixWorld();
+      if (this.plateauCity) {
+        this.plateauCity.update(this.camera, this.renderer, dt);
+      }
+    } else {
+      if (this.rig) {
+        this.rig.root.position.y = 0;
+        this.rig.shadowDisc.visible = true;
+        if (this.rig.aimCone) this.rig.aimCone.visible = true;
+        updateDroneRigVisuals(this.rig, {
+          worldX: -0.6,
+          worldZ: 0,
+          angle: sim.angle,
+          pitch: sim.pitch,
+          roll: sim.roll,
+          recoilAnim: sim.recoilAnim,
+          muzzleFlash: sim.muzzleFlash,
+          hitFlash: 0,
+          thrustIntensity: 0.32,
+          rcsLeftPulse: sim.omega > 0.15 ? 0.85 : 0,
+          rcsRightPulse: sim.omega < -0.15 ? 0.85 : 0,
+          stability: sim.stability,
+          heatRatio: 0.15,
+          overheated: false,
+          overdrive: false,
+          cooling: false,
+          spreadRad,
+          elapsed: this.elapsed,
+          alive: true,
+        });
+      }
+
+      const scale = computeDryFireCameraScale(this.camera.aspect);
+      this.camera.rotation.order = 'XYZ';
+      this.camera.position.set(1.1 + 1.3 * scale, 1.25 + 3.15 * scale, 5.8 * scale);
+      this.camera.lookAt(1.1, 1.25, 0);
+    }
 
     if (this.renderer) {
       this.renderer.render(this.scene, this.camera);

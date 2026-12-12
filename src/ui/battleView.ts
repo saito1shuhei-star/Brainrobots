@@ -46,6 +46,8 @@ export class BattleView {
   private heatFill!: HTMLElement;
   private heatRow!: HTMLElement;
   private enemyCountEl!: HTMLElement;
+  private plateauBadgeEl!: HTMLElement;
+  private lastPlateauLabel = '';
 
   private isSceneActive = false;
   private lastOverlayKey = '';
@@ -83,6 +85,7 @@ export class BattleView {
             <div class="hud-top-left">
               <button type="button" class="hud-icon-btn" data-role="pause-btn" aria-label="メニュー">⏸</button>
               <span class="hud-enemy-chip" data-role="enemy-count">残 2</span>
+              <span class="hud-plateau-pill hidden" data-role="plateau-badge">🏙 PLATEAU</span>
             </div>
             <button type="button" class="hud-icon-btn" data-role="cam-mode-btn">FPV</button>
           </div>
@@ -155,6 +158,7 @@ export class BattleView {
     this.heatFill = q<HTMLElement>('heat-fill');
     this.heatRow = q<HTMLElement>('heat-row');
     this.enemyCountEl = q<HTMLElement>('enemy-count');
+    this.plateauBadgeEl = q<HTMLElement>('plateau-badge');
   }
 
   private bindControls(): void {
@@ -486,6 +490,18 @@ export class BattleView {
     this.enemyCountEl.textContent = t.isEndless
       ? `W${t.wave} 残${t.enemiesRemaining}`
       : `残 ${t.enemiesRemaining}`;
+
+    const plateauLabel = this.renderer3d.getPlateauStatusLabel();
+    if (plateauLabel) {
+      if (plateauLabel !== this.lastPlateauLabel) {
+        this.lastPlateauLabel = plateauLabel;
+        this.plateauBadgeEl.textContent = `🏙 ${plateauLabel}`;
+      }
+      this.plateauBadgeEl.classList.remove('hidden');
+    } else if (this.lastPlateauLabel !== '') {
+      this.lastPlateauLabel = '';
+      this.plateauBadgeEl.classList.add('hidden');
+    }
 
     this.pauseBtn.textContent = paused ? '▶' : '⏸';
     this.pauseBtn.disabled = state.phase !== 'running';

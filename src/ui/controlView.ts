@@ -4,7 +4,11 @@ import {
   triggerDryFireBurst,
   type DryFireSim,
 } from '../game/physics';
-import { DryFireBench3D } from '../game/renderer3d';
+import {
+  DryFireBench3D,
+  type BenchCameraView,
+  type BenchEnvMode,
+} from '../game/renderer3d';
 import {
   CALIBRATION_EXP_GAIN,
   CALIBRATION_TOKEN_COST,
@@ -50,6 +54,14 @@ export class ControlView {
   private agiBarEl!: HTMLElement;
   private controlMathEl!: HTMLElement;
   private resetBtnEl!: HTMLButtonElement;
+  private envModeBtns!: NodeListOf<HTMLButtonElement>;
+  private benchFloatBarEl!: HTMLElement;
+  private benchCamBtn!: HTMLButtonElement;
+  private plateauStatusEl!: HTMLElement;
+  private benchEnvMode: BenchEnvMode = 'bench';
+  private benchCamView: BenchCameraView = 'follow';
+  private cityAutoBurstTimer = 2.8;
+  private lastPlateauStatus = '';
 
   private currentLoadout: Loadout;
   private currentControl: ControlProfile;
@@ -80,10 +92,20 @@ export class ControlView {
               <span class="scene-bar-title">研究・姿勢制御ラボ</span>
               <span class="rt-pill" data-role="top-rt">0 RT</span>
             </div>
-            <button type="button" class="mini-action-btn" data-action="dry-fire">3連射ステップ応答</button>
+            <div class="scene-top-right">
+              <div class="mini-segmented" data-role="bench-env-tabs">
+                <button type="button" class="mini-seg-btn active" data-bench-env="bench">標準ベンチ</button>
+                <button type="button" class="mini-seg-btn" data-bench-env="plateau">🏙 PLATEAU飛行</button>
+              </div>
+              <button type="button" class="mini-action-btn" data-action="dry-fire">3連射</button>
+            </div>
           </div>
           <div class="dryfire-3d-wrap">
             <canvas class="dryfire-3d-canvas" data-role="dryfire-3d"></canvas>
+            <div class="bench-float-controls hidden" data-role="bench-float-bar">
+              <span class="plateau-status-pill" data-role="plateau-status">🏙 PLATEAU 読込中...</span>
+              <button type="button" class="pill-btn bench-cam-btn" data-role="bench-cam-btn">視点: 追従TPS</button>
+            </div>
             <canvas class="dryfire-graph-canvas" data-role="dryfire-graph"></canvas>
           </div>
           <p class="hint-text">
@@ -177,11 +199,37 @@ export class ControlView {
     this.agiBarEl = q<HTMLElement>('agi-bar');
     this.controlMathEl = q<HTMLElement>('control-math');
     this.resetBtnEl = this.root.querySelector('[data-action="reset-save"]') as HTMLButtonElement;
+    this.envModeBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-bench-env]');
+    this.benchFloatBarEl = q<HTMLElement>('bench-float-bar');
+    this.benchCamBtn = q<HTMLButtonElement>('bench-cam-btn');
+    this.plateauStatusEl = q<HTMLElement>('plateau-status');
 
     this.bench3d = new DryFireBench3D(
       q<HTMLCanvasElement>('dryfire-3d'),
       q<HTMLCanvasElement>('dryfire-graph'),
     );
+
+    this.envModeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.benchEnv === 'plateau' ? 'plateau' : 'bench';
+        this.benchEnvMode = nextMode;
+        this.bench3d.setEnvMode(nextMode);
+        this.envModeBtns.forEach((b) =>
+          b.classList.toggle('active', b.dataset.benchEnv === nextMode),
+        );
+        this.benchFloatBarEl.classList.toggle('hidden', nextMode !== 'plateau');
+        if (nextMode === 'plateau') {
+          this.cityAutoBurstTimer = 1.6;
+        }
+      });
+    });
+
+    this.benchCamBtn.addEventListener('click', () => {
+      this.benchCamView = this.benchCamView === 'follow' ? 'fpv' : 'follow';
+      this.bench3d.setCameraView(this.benchCamView);
+      this.benchCamBtn.textContent =
+        this.benchCamView === 'fpv' ? '視点: FPV機首' : '視点: 追従TPS';
+    });
 
     this.root
       .querySelector<HTMLButtonElement>('[data-action="back-home"]')
@@ -351,6 +399,20 @@ export class ControlView {
   }
 
   public tick(dt: number): void {
+    if (this.benchEnvMode === 'plateau') {
+      this.cityAutoBurstTimer -= dt;
+      if (this.cityAutoBurstTimer <= 0) {
+        this.cityAutoBurstTimer = 4.8;
+        if (!this.dryFireSim.active) {
+          triggerDryFireBurst(this.dryFireSim, this.currentLoadout, this.currentControl);
+        }
+      }
+      const status = this.bench3d.getPlateauStatusLabel();
+      if (status && status !== this.lastPlateauStatus) {
+        this.lastPlateauStatus = status;
+        this.plateauStatusEl.textContent = `🏙 ${status}`;
+      }
+    }
     stepDryFireSim(this.dryFireSim, dt);
     this.bench3d.render(this.dryFireSim, dt);
   }

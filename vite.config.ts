@@ -7,6 +7,7 @@ export default defineConfig(({ command }) => ({
       output: {
         manualChunks: {
           three: ['three'],
+          tiles3d: ['3d-tiles-renderer'],
         },
       },
     },

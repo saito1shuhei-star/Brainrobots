@@ -1692,6 +1692,7 @@ export function extractTelemetry(state: BattleState): BattleTelemetry {
     lockedTargetCallsign: lockedTarget ? lockedTarget.callsign : null,
     isEndless: state.isEndless,
     isOrbital: state.mission.environment === 'orbital',
+    isUrban: state.mission.environment === 'urban',
     wave: state.wave,
     wavesCleared: state.wavesCleared,
     overdriveGauge: state.overdriveGauge,
