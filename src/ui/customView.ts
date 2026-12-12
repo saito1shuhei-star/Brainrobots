@@ -1,4 +1,8 @@
 import {
+  CATEGORY_ENGINEERING_GUIDES,
+  PART_ENGINEERING_NOTES,
+} from '../data/engineeringNotes';
+import {
   AVIONICS,
   AVIONICS_LIST,
   BATTERIES,
@@ -21,7 +25,7 @@ import {
   WEAPONS,
 } from '../data/parts';
 import { CustomPreview3D } from '../game/renderer3d';
-import { computeStats } from '../game/stats';
+import { computeEngineeringTelemetry, computeStats } from '../game/stats';
 import type {
   AvionicsId,
   BatteryId,
@@ -52,6 +56,16 @@ export interface PartDiffItem {
   text: string;
   favorable: boolean;
 }
+
+type AnyPartId =
+  | FrameId
+  | MotorId
+  | PropulsorId
+  | WeaponId
+  | SensorId
+  | AvionicsId
+  | BatteryId
+  | CoolingId;
 
 function applyCategoryCandidate(
   base: Loadout,
@@ -161,19 +175,99 @@ function getCategoryCounts(cat: PartCategory, unlocked: UnlockedParts): [number,
   }
 }
 
+function getPartMeta(
+  category: PartCategory,
+  partId: string,
+): { name: string; originTag?: string; unlockCost: number; description: string } | null {
+  switch (category) {
+    case 'frame':
+      return FRAMES[partId as FrameId] ?? null;
+    case 'motor':
+      return MOTORS[partId as MotorId] ?? null;
+    case 'propulsor':
+      return PROPULSORS[partId as PropulsorId] ?? null;
+    case 'weapon':
+      return WEAPONS[partId as WeaponId] ?? null;
+    case 'sensor':
+      return SENSORS[partId as SensorId] ?? null;
+    case 'avionics':
+      return AVIONICS[partId as AvionicsId] ?? null;
+    case 'battery':
+      return BATTERIES[partId as BatteryId] ?? null;
+    case 'cooling':
+      return COOLINGS[partId as CoolingId] ?? null;
+  }
+}
+
+function isPartUnlockedInCategory(
+  category: PartCategory,
+  partId: string,
+  unlocked: UnlockedParts,
+): boolean {
+  switch (category) {
+    case 'frame':
+      return unlocked.frames.includes(partId as FrameId);
+    case 'motor':
+      return unlocked.motors.includes(partId as MotorId);
+    case 'propulsor':
+      return unlocked.propulsors.includes(partId as PropulsorId);
+    case 'weapon':
+      return unlocked.weapons.includes(partId as WeaponId);
+    case 'sensor':
+      return unlocked.sensors.includes(partId as SensorId);
+    case 'avionics':
+      return unlocked.avionics.includes(partId as AvionicsId);
+    case 'battery':
+      return unlocked.batteries.includes(partId as BatteryId);
+    case 'cooling':
+      return unlocked.coolings.includes(partId as CoolingId);
+  }
+}
+
+function isPartEquippedInCategory(
+  category: PartCategory,
+  partId: string,
+  loadout: Loadout,
+): boolean {
+  switch (category) {
+    case 'frame':
+      return loadout.frameId === partId;
+    case 'motor':
+      return loadout.motorId === partId;
+    case 'propulsor':
+      return loadout.propulsorId === partId;
+    case 'weapon':
+      return loadout.weaponId === partId;
+    case 'sensor':
+      return loadout.sensorId === partId;
+    case 'avionics':
+      return loadout.avionicsId === partId;
+    case 'battery':
+      return loadout.batteryId === partId;
+    case 'cooling':
+      return loadout.coolingId === partId;
+  }
+}
+
 export class CustomView {
   private root: HTMLElement;
   private callbacks: CustomViewCallbacks;
   private category: PartCategory = 'weapon';
+  private statsMode: 'specs' | 'math' = 'specs';
+  private guideExpanded = false;
+  private inspectedPart: { category: PartCategory; partId: AnyPartId } | null = null;
   private preview3d!: CustomPreview3D;
 
   private floatRtEl!: HTMLElement;
   private floatProgressEl!: HTMLElement;
   private summaryEl!: HTMLElement;
   private presetBarEl!: HTMLElement;
-  private statsGridEl!: HTMLElement;
+  private statsModeTabsEl!: HTMLElement;
+  private statsContentEl!: HTMLElement;
   private catTabsEl!: HTMLElement;
+  private catGuideEl!: HTMLElement;
   private partsListEl!: HTMLElement;
+  private sheetBackdropEl!: HTMLElement;
 
   private currentLoadout: Loadout;
   private currentControl: ControlProfile;
@@ -227,13 +321,24 @@ export class CustomView {
           </div>
 
           <div class="surface-card stats-card">
-            <div class="stats-grid" data-role="stats-grid"></div>
+            <div class="stats-card-head">
+              <span class="stats-card-title">機体解析</span>
+              <div class="mini-segmented" data-role="stats-mode-tabs">
+                <button type="button" class="mini-seg-btn active" data-stats-mode="specs">性能</button>
+                <button type="button" class="mini-seg-btn" data-stats-mode="math">📐 数式</button>
+              </div>
+            </div>
+            <div data-role="stats-content"></div>
           </div>
 
           <div class="category-chip-strip" role="tablist" aria-label="部品カテゴリ" data-role="cat-tabs"></div>
 
+          <div class="cat-guide-card" data-role="cat-guide"></div>
+
           <div class="parts-list" data-role="parts-list"></div>
         </section>
+
+        <div class="eng-sheet-backdrop hidden" data-role="eng-sheet-backdrop" role="dialog" aria-modal="true"></div>
       </div>
     `;
 
@@ -245,13 +350,40 @@ export class CustomView {
     this.floatProgressEl = q<HTMLElement>('custom-progress-pill');
     this.summaryEl = q<HTMLElement>('preview-summary');
     this.presetBarEl = q<HTMLElement>('preset-bar');
-    this.statsGridEl = q<HTMLElement>('stats-grid');
+    this.statsModeTabsEl = q<HTMLElement>('stats-mode-tabs');
+    this.statsContentEl = q<HTMLElement>('stats-content');
     this.catTabsEl = q<HTMLElement>('cat-tabs');
+    this.catGuideEl = q<HTMLElement>('cat-guide');
     this.partsListEl = q<HTMLElement>('parts-list');
+    this.sheetBackdropEl = q<HTMLElement>('eng-sheet-backdrop');
 
     this.root
       .querySelector<HTMLButtonElement>('[data-action="back-home"]')
       ?.addEventListener('click', () => this.callbacks.onReturnHome());
+
+    this.statsModeTabsEl.querySelectorAll<HTMLButtonElement>('[data-stats-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.statsMode = btn.dataset.statsMode === 'math' ? 'math' : 'specs';
+        this.rerenderCurrent();
+      });
+    });
+
+    this.sheetBackdropEl.addEventListener('click', (ev) => {
+      if (ev.target === this.sheetBackdropEl) {
+        this.inspectedPart = null;
+        this.renderEngineeringSheet();
+      }
+    });
+  }
+
+  private rerenderCurrent(): void {
+    this.render(
+      this.currentLoadout,
+      this.currentControl,
+      this.currentUnlocked,
+      this.currentTokens,
+      this.currentPresets,
+    );
   }
 
   public render(
@@ -269,6 +401,7 @@ export class CustomView {
     this.preview3d.setLoadout(loadout);
 
     const stats = computeStats(loadout, control);
+    const eng = computeEngineeringTelemetry(loadout, control);
     const weapon = WEAPONS[loadout.weaponId];
     const frame = FRAMES[loadout.frameId];
     const motor = MOTORS[loadout.motorId];
@@ -277,7 +410,6 @@ export class CustomView {
     const avionics = AVIONICS[loadout.avionicsId];
     const battery = BATTERIES[loadout.batteryId];
     const cooling = COOLINGS[loadout.coolingId];
-    const twRatio = (stats.effectiveThrust / (stats.totalMass * 9.8)).toFixed(1);
     const dps = Math.round((weapon.damage * weapon.pellets) / Math.max(0.05, weapon.fireInterval));
 
     const unlockedCount = countUnlockedParts(unlocked);
@@ -296,9 +428,10 @@ export class CustomView {
         <button type="button" class="slot-chip ${this.category === 'cooling' ? 'active' : ''}" data-jump-cat="cooling"><span>冷却</span><strong>${escapeHtml(cooling.shortName)}</strong></button>
       </div>
       <div class="spec-chips">
-        <span>総重量 ${stats.totalMass}kg</span>
-        <span>推力比 ${twRatio}</span>
-        <span>慣性 ${stats.inertia.toFixed(1)}</span>
+        <span>M=${stats.totalMass}kg</span>
+        <span>I=${stats.inertia.toFixed(1)}kg·m²</span>
+        <span>T/W=${eng.thrustToWeight.toFixed(1)}</span>
+        <span>ζ=${eng.dampingRatio.toFixed(2)}</span>
         <span>火力 ${dps}/s</span>
       </div>
     `;
@@ -306,26 +439,61 @@ export class CustomView {
     this.summaryEl.querySelectorAll<HTMLButtonElement>('[data-jump-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.category = btn.dataset.jumpCat as PartCategory;
-        this.render(
-          this.currentLoadout,
-          this.currentControl,
-          this.currentUnlocked,
-          this.currentTokens,
-          this.currentPresets,
-        );
+        this.rerenderCurrent();
       });
     });
 
     this.renderPresetBar(loadout, presets);
 
-    this.statsGridEl.innerHTML = `
-      <div class="stat-item"><span>耐久 HP</span><strong>${stats.maxHp} <small>(軽減${Math.round(stats.armorMitigation * 100)}%)</small></strong></div>
-      <div class="stat-item"><span>機動・旋回</span><strong>${Math.round(stats.maxSpeed)} <small>/ 旋回${Math.round(stats.turnAccel)}</small></strong></div>
-      <div class="stat-item"><span>電力容量</span><strong>${stats.maxPower} <small>(+${stats.powerRegen.toFixed(1)}/s)</small></strong></div>
-      <div class="stat-item"><span>熱・冷却</span><strong>+${stats.heatCapacity}℃ <small>(-${stats.coolingRate.toFixed(1)}/s)</small></strong></div>
-      <div class="stat-item"><span>1射反動</span><strong>${stats.recoilImpactEstimate === 0 ? '無反動' : `-${stats.recoilImpactEstimate.toFixed(1)}%`}</strong></div>
-      <div class="stat-item"><span>照準/OD</span><strong>散布-${Math.round(stats.spreadReduction * 100)}% <small>/ OD×${stats.overdriveChargeMult.toFixed(2)}</small></strong></div>
-    `;
+    this.statsModeTabsEl.querySelectorAll<HTMLButtonElement>('[data-stats-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.statsMode === this.statsMode);
+    });
+
+    if (this.statsMode === 'specs') {
+      this.statsContentEl.innerHTML = `
+        <div class="stats-grid">
+          <div class="stat-item"><span>耐久 HP</span><strong>${stats.maxHp} <small>(装甲${Math.round(stats.armorMitigation * 100)}%)</small></strong></div>
+          <div class="stat-item"><span>機動・旋回</span><strong>${Math.round(stats.maxSpeed)} <small>/ 旋回${Math.round(stats.turnAccel)}</small></strong></div>
+          <div class="stat-item"><span>電力容量</span><strong>${stats.maxPower} <small>(+${stats.powerRegen.toFixed(1)}/s)</small></strong></div>
+          <div class="stat-item"><span>熱・冷却</span><strong>+${stats.heatCapacity}℃ <small>(-${stats.coolingRate.toFixed(1)}/s)</small></strong></div>
+          <div class="stat-item"><span>1射反動</span><strong>${stats.recoilImpactEstimate === 0 ? '無反動' : `-${stats.recoilImpactEstimate.toFixed(1)}%`}</strong></div>
+          <div class="stat-item"><span>照準/OD</span><strong>散布-${Math.round(stats.spreadReduction * 100)}% <small>/ OD×${stats.overdriveChargeMult.toFixed(2)}</small></strong></div>
+        </div>
+      `;
+    } else {
+      const heatLimitStr =
+        eng.sustainedFireHeatSec === null
+          ? '熱平衡（無限連射可）'
+          : `過熱まで約 ${eng.sustainedFireHeatSec.toFixed(1)} s`;
+      const pwrLimitStr =
+        eng.sustainedFirePowerSec === null
+          ? '電力黒字（維持可）'
+          : `枯渇まで約 ${eng.sustainedFirePowerSec.toFixed(1)} s`;
+      this.statsContentEl.innerHTML = `
+        <div class="math-cards-grid">
+          <div class="math-mini-card">
+            <div class="math-mini-head"><span>剛体・推進力学</span><strong>T/W = ${eng.thrustToWeight.toFixed(2)}</strong></div>
+            <div class="math-eq">a = F/M = ${eng.linearAccelMs2.toFixed(1)} m/s²</div>
+            <div class="math-sub">I = ${eng.inertiaKgM2.toFixed(1)} kg·m² ／ 反動Δv = ${eng.recoilDeltaVMs.toFixed(2)} m/s</div>
+          </div>
+          <div class="math-mini-card">
+            <div class="math-mini-head"><span>姿勢2次制御系</span><strong>ζ = ${eng.dampingRatio.toFixed(2)}</strong></div>
+            <div class="math-eq">ωₙ=${eng.naturalFreqRadS.toFixed(2)} rad/s ／ tₛ≈${eng.settlingTimeSec.toFixed(2)}s</div>
+            <div class="math-sub">${escapeHtml(eng.dampingRegimeLabel)}（Mₚ ${eng.overshootPct.toFixed(1)}%）</div>
+          </div>
+          <div class="math-mini-card">
+            <div class="math-mini-head"><span>熱力学・伝熱収支</span><strong>τₜₕ = ${eng.thermalTimeConstSec.toFixed(1)}s</strong></div>
+            <div class="math-eq">Q̇_w=${eng.weaponHeatRateCs.toFixed(1)} - Q̇_c=${eng.coolingRateCs.toFixed(1)} ℃/s</div>
+            <div class="math-sub">${escapeHtml(heatLimitStr)}</div>
+          </div>
+          <div class="math-mini-card">
+            <div class="math-mini-head"><span>電力収支</span><strong>純+${eng.netPowerRegen.toFixed(1)}/s</strong></div>
+            <div class="math-eq">発電${eng.grossPowerGen.toFixed(1)} - 電子${eng.passiveElecDraw.toFixed(1)} ／ 射撃${eng.weaponPowerRate.toFixed(1)}/s</div>
+            <div class="math-sub">${escapeHtml(pwrLimitStr)}</div>
+          </div>
+        </div>
+      `;
+    }
 
     const prevTabsScroll = this.catTabsEl.scrollLeft;
     this.catTabsEl.innerHTML = PART_CATEGORY_META.map((cat) => {
@@ -343,15 +511,11 @@ export class CustomView {
     this.catTabsEl.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.category = btn.dataset.cat as PartCategory;
-        this.render(
-          this.currentLoadout,
-          this.currentControl,
-          this.currentUnlocked,
-          this.currentTokens,
-          this.currentPresets,
-        );
+        this.rerenderCurrent();
       });
     });
+
+    this.renderCategoryGuide();
 
     this.partsListEl.innerHTML = this.renderPartsForCategory(
       loadout,
@@ -360,20 +524,201 @@ export class CustomView {
       researchTokens,
     );
 
-    this.partsListEl.querySelectorAll<HTMLButtonElement>('[data-equip-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const partId = btn.dataset.equipId!;
+    this.partsListEl.querySelectorAll<HTMLElement>('[data-equip-id]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const partId = el.dataset.equipId!;
         const next = applyCategoryCandidate(loadout, this.category, partId);
         this.callbacks.onChangeLoadout(next);
       });
     });
 
     this.partsListEl.querySelectorAll<HTMLButtonElement>('[data-unlock-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         const partId = btn.dataset.unlockId!;
         this.callbacks.onUnlockPart(this.category, partId);
       });
     });
+
+    this.partsListEl.querySelectorAll<HTMLButtonElement>('[data-inspect-id]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const partId = btn.dataset.inspectId as AnyPartId;
+        this.inspectedPart = { category: this.category, partId };
+        this.renderEngineeringSheet();
+      });
+    });
+
+    this.renderEngineeringSheet();
+  }
+
+  private renderCategoryGuide(): void {
+    const guide = CATEGORY_ENGINEERING_GUIDES[this.category];
+    this.catGuideEl.innerHTML = `
+      <button type="button" class="cat-guide-toggle" data-action="toggle-guide" aria-expanded="${this.guideExpanded}">
+        <span class="cat-guide-summary">
+          <strong>📘 ${escapeHtml(guide.title)}</strong>
+          <span class="cat-guide-field">${escapeHtml(guide.field)}</span>
+        </span>
+        <span class="cat-guide-chevron">${this.guideExpanded ? '▲ 閉じる' : '▼ 原理・支配式'}</span>
+      </button>
+      ${
+        this.guideExpanded
+          ? `
+        <div class="cat-guide-body">
+          <p>${escapeHtml(guide.roleSummary)}</p>
+          <div class="formula-box">
+            <code>${escapeHtml(guide.coreFormula)}</code>
+            <small>${escapeHtml(guide.formulaMeaning)}</small>
+          </div>
+          <div class="cat-guide-tradeoff"><span>設計トレードオフ:</span> ${escapeHtml(guide.keyTradeoff)}</div>
+        </div>
+      `
+          : ''
+      }
+    `;
+    this.catGuideEl
+      .querySelector<HTMLButtonElement>('[data-action="toggle-guide"]')
+      ?.addEventListener('click', () => {
+        this.guideExpanded = !this.guideExpanded;
+        this.renderCategoryGuide();
+      });
+  }
+
+  private renderEngineeringSheet(): void {
+    if (!this.inspectedPart) {
+      this.sheetBackdropEl.classList.add('hidden');
+      this.sheetBackdropEl.innerHTML = '';
+      return;
+    }
+
+    const { category, partId } = this.inspectedPart;
+    const meta = getPartMeta(category, partId);
+    const note = PART_ENGINEERING_NOTES[partId];
+    if (!meta || !note) {
+      this.sheetBackdropEl.classList.add('hidden');
+      return;
+    }
+
+    const unlocked = isPartUnlockedInCategory(category, partId, this.currentUnlocked);
+    const equipped = isPartEquippedInCategory(category, partId, this.currentLoadout);
+    const canAfford = this.currentTokens >= meta.unlockCost;
+
+    const curEng = computeEngineeringTelemetry(this.currentLoadout, this.currentControl);
+    const candLoadout = applyCategoryCandidate(this.currentLoadout, category, partId);
+    const candEng = computeEngineeringTelemetry(candLoadout, this.currentControl);
+    const diffs = computePartDiffs(this.currentLoadout, this.currentControl, category, partId);
+    const diffsHtml =
+      diffs.length > 0
+        ? `<div class="part-diffs">${diffs
+            .map(
+              (d) =>
+                `<span class="diff-chip ${d.favorable ? 'diff-pos' : 'diff-neg'}">${escapeHtml(d.text)}</span>`,
+            )
+            .join('')}</div>`
+        : '';
+
+    const formatDelta = (cur: number, next: number, unit: string, digits = 1): string => {
+      const diff = next - cur;
+      if (Math.abs(diff) < Math.pow(10, -digits) * 0.6) {
+        return `${next.toFixed(digits)}${unit}`;
+      }
+      const sign = diff > 0 ? '+' : '';
+      return `${next.toFixed(digits)}${unit} (${sign}${diff.toFixed(digits)})`;
+    };
+
+    const actionBtnHtml = equipped
+      ? `<button type="button" class="primary-btn" disabled>装備中</button>`
+      : unlocked
+        ? `<button type="button" class="primary-btn" data-sheet-action="equip">このパーツを装備</button>`
+        : `<button type="button" class="unlock-btn sheet-unlock" data-sheet-action="unlock" ${canAfford ? '' : 'disabled'}>${
+            canAfford
+              ? `開発解放して装備 (-${meta.unlockCost} RT)`
+              : `RT不足（必要 ${meta.unlockCost} RT / 所持 ${this.currentTokens} RT）`
+          }</button>`;
+
+    this.sheetBackdropEl.classList.remove('hidden');
+    this.sheetBackdropEl.innerHTML = `
+      <div class="eng-sheet">
+        <div class="eng-sheet-header">
+          <div>
+            <div class="eng-sheet-badges">
+              <span class="eng-field-pill">${escapeHtml(note.field)}</span>
+              ${meta.originTag ? `<span class="origin-badge">${escapeHtml(meta.originTag)}</span>` : ''}
+            </div>
+            <h3 class="eng-sheet-title">${escapeHtml(meta.name)}</h3>
+          </div>
+          <button type="button" class="pill-btn eng-close-btn" data-sheet-action="close" aria-label="閉じる">✕</button>
+        </div>
+
+        <div class="eng-sheet-scroll">
+          <div class="eng-block">
+            <div class="eng-block-label">機体システムでの役割</div>
+            <p>${escapeHtml(note.role)}</p>
+          </div>
+
+          <div class="eng-block">
+            <div class="eng-block-label">物理・工学原理</div>
+            <p>${escapeHtml(note.principle)}</p>
+          </div>
+
+          <div class="eng-block">
+            <div class="eng-block-label">支配方程式・設計式</div>
+            <div class="formula-box"><code>${escapeHtml(note.formula)}</code></div>
+          </div>
+
+          <div class="eng-block-two">
+            <div class="eng-block">
+              <div class="eng-block-label">設計トレードオフ</div>
+              <p>${escapeHtml(note.tradeoff)}</p>
+            </div>
+            <div class="eng-block">
+              <div class="eng-block-label">実機での採用例・応用</div>
+              <p>${escapeHtml(note.realWorld)}</p>
+            </div>
+          </div>
+
+          <div class="eng-block">
+            <div class="eng-block-label">装着時の物理パラメータ変化（現在構成比）</div>
+            <div class="eng-sim-grid">
+              <div class="stat-item"><span>総質量 M</span><strong>${formatDelta(curEng.massKg, candEng.massKg, 'kg', 0)}</strong></div>
+              <div class="stat-item"><span>慣性 I</span><strong>${formatDelta(curEng.inertiaKgM2, candEng.inertiaKgM2, 'kg·m²', 1)}</strong></div>
+              <div class="stat-item"><span>推力重量比 T/W</span><strong>${formatDelta(curEng.thrustToWeight, candEng.thrustToWeight, '', 2)}</strong></div>
+              <div class="stat-item"><span>減衰比 ζ</span><strong>${formatDelta(curEng.dampingRatio, candEng.dampingRatio, '', 2)}</strong></div>
+              <div class="stat-item"><span>熱時定数 τₜₕ</span><strong>${formatDelta(curEng.thermalTimeConstSec, candEng.thermalTimeConstSec, 's', 1)}</strong></div>
+              <div class="stat-item"><span>純電力回生</span><strong>${formatDelta(curEng.netPowerRegen, candEng.netPowerRegen, '/s', 1)}</strong></div>
+            </div>
+            ${diffsHtml}
+          </div>
+        </div>
+
+        <div class="eng-sheet-footer">
+          <button type="button" class="secondary-btn" data-sheet-action="close">閉じる</button>
+          ${actionBtnHtml}
+        </div>
+      </div>
+    `;
+
+    this.sheetBackdropEl
+      .querySelectorAll<HTMLButtonElement>('[data-sheet-action="close"]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.inspectedPart = null;
+          this.renderEngineeringSheet();
+        });
+      });
+
+    this.sheetBackdropEl
+      .querySelector<HTMLButtonElement>('[data-sheet-action="equip"]')
+      ?.addEventListener('click', () => {
+        this.callbacks.onChangeLoadout(candLoadout);
+      });
+
+    this.sheetBackdropEl
+      .querySelector<HTMLButtonElement>('[data-sheet-action="unlock"]')
+      ?.addEventListener('click', () => {
+        this.callbacks.onUnlockPart(category, partId);
+      });
   }
 
   private renderPresetBar(
@@ -624,7 +969,7 @@ export class CustomView {
   }
 
   private renderPartCard(opts: {
-    id: string;
+    id: AnyPartId;
     selected: boolean;
     isUnlocked: boolean;
     unlockCost: number;
@@ -635,10 +980,25 @@ export class CustomView {
     metrics: string[];
     diffs: PartDiffItem[];
   }): string {
-    const { id, selected, isUnlocked, unlockCost, tokens, name, originTag, description, metrics, diffs } = opts;
+    const {
+      id,
+      selected,
+      isUnlocked,
+      unlockCost,
+      tokens,
+      name,
+      originTag,
+      description,
+      metrics,
+      diffs,
+    } = opts;
+    const note = PART_ENGINEERING_NOTES[id];
     const metricsHtml = metrics.map((m) => `<span>${escapeHtml(m)}</span>`).join('');
     const originHtml = originTag
       ? `<span class="origin-badge">${escapeHtml(originTag)}</span>`
+      : '';
+    const fieldHtml = note
+      ? `<span class="field-mini-badge">${escapeHtml(note.field)}</span>`
       : '';
     const diffsHtml =
       diffs.length > 0
@@ -650,6 +1010,8 @@ export class CustomView {
             .join('')}</div>`
         : '';
 
+    const inspectBtnHtml = `<button type="button" class="inspect-btn" data-inspect-id="${id}" title="工学解説・数式を表示">📘 解説</button>`;
+
     if (!isUnlocked) {
       const canAfford = tokens >= unlockCost;
       return `
@@ -658,8 +1020,12 @@ export class CustomView {
             <div class="part-title-wrap">
               <span class="part-name">🔒 ${escapeHtml(name)}</span>
               ${originHtml}
+              ${fieldHtml}
             </div>
-            <span class="part-tag lock-tag">${unlockCost} RT</span>
+            <div class="part-head-actions">
+              ${inspectBtnHtml}
+              <span class="part-tag lock-tag">${unlockCost} RT</span>
+            </div>
           </div>
           <p class="part-desc">${escapeHtml(description)}</p>
           <div class="part-metrics">${metricsHtml}</div>
@@ -672,18 +1038,22 @@ export class CustomView {
     }
 
     return `
-      <button type="button" class="part-card ${selected ? 'selected' : ''}" data-equip-id="${id}">
+      <div class="part-card ${selected ? 'selected' : ''}" data-equip-id="${id}" role="button" tabindex="0">
         <div class="part-head">
           <div class="part-title-wrap">
             <span class="part-name">${escapeHtml(name)}</span>
             ${originHtml}
+            ${fieldHtml}
           </div>
-          <span class="part-tag">${selected ? '装備中' : '選択'}</span>
+          <div class="part-head-actions">
+            ${inspectBtnHtml}
+            <span class="part-tag">${selected ? '装備中' : '選択'}</span>
+          </div>
         </div>
         <p class="part-desc">${escapeHtml(description)}</p>
         <div class="part-metrics">${metricsHtml}</div>
         ${diffsHtml}
-      </button>
+      </div>
     `;
   }
 }

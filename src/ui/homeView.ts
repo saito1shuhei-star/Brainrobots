@@ -66,7 +66,7 @@ export class HomeView {
           <header class="home-topbar glass-bar">
             <div class="brand">
               <span class="brand-name">BRAINROBOTS</span>
-              <span class="brand-ver">v0.7</span>
+              <span class="brand-ver">v0.8</span>
             </div>
             <div class="home-topbar-right">
               <div class="home-meta" data-role="home-meta"></div>

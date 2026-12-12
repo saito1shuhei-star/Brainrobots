@@ -1780,6 +1780,7 @@ export interface DryFireSim {
   muzzleFlash: number;
   lastDropPct: number;
   history: number[];
+  pitchHistory: number[];
   loadout: Loadout;
   control: ControlProfile;
 }
@@ -1803,6 +1804,7 @@ export function createDryFireSim(
     muzzleFlash: 0,
     lastDropPct: 0,
     history: new Array(60).fill(100),
+    pitchHistory: new Array(60).fill(0),
     loadout: { ...loadout },
     control: { ...control },
   };
@@ -1895,6 +1897,10 @@ export function stepDryFireSim(sim: DryFireSim, dt: number): void {
   sim.history.push(sim.stability);
   if (sim.history.length > 80) {
     sim.history.shift();
+  }
+  sim.pitchHistory.push(sim.pitch);
+  if (sim.pitchHistory.length > 80) {
+    sim.pitchHistory.shift();
   }
 
   if (sim.shotsRemaining === 0 && sim.stability > 99.2 && Math.abs(sim.angle) < 0.01) {

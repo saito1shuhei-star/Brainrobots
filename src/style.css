@@ -1859,9 +1859,480 @@ button:focus-visible {
   padding: 8px 12px;
 }
 
+/* ===================================================
+   5. 工学解説シート・数式ビュー・制御工学ラボ（v0.8）
+   =================================================== */
+.stats-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.stats-card-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--md-on-surface);
+}
+
+.mini-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--md-surface-container);
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--radius-full);
+}
+
+.mini-seg-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mini-seg-btn.active {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.math-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.math-mini-card {
+  background: var(--md-surface-container);
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.math-mini-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--md-on-surface-variant);
+}
+
+.math-mini-head strong {
+  color: var(--md-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.math-eq {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--md-on-surface);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.math-sub {
+  font-size: 9.5px;
+  color: var(--md-on-surface-variant);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+/* カテゴリ工学ガイド（開閉式アコーディオン） */
+.cat-guide-card {
+  background: var(--md-surface-container-low);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cat-guide-toggle {
+  width: 100%;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--md-on-surface);
+  padding: 7px 11px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cat-guide-toggle:hover {
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.cat-guide-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cat-guide-summary strong {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--md-on-primary-container);
+}
+
+.cat-guide-field {
+  font-size: 9.5px;
+  color: var(--md-on-surface-variant);
+}
+
+.cat-guide-chevron {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--md-primary);
+  white-space: nowrap;
+}
+
+.cat-guide-body {
+  padding: 0 11px 10px;
+  border-top: 1px solid var(--md-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cat-guide-body p {
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.48;
+  color: #cbd5e1;
+}
+
+.cat-guide-tradeoff {
+  font-size: 10.5px;
+  color: var(--md-on-tertiary-container);
+  line-height: 1.4;
+}
+
+.cat-guide-tradeoff span {
+  font-weight: 800;
+  color: var(--md-tertiary);
+}
+
+/* 数式ボックス（共通） */
+.formula-box {
+  background: rgba(7, 10, 15, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.formula-box code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #bae6fd;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+.formula-box small {
+  font-size: 10px;
+  color: var(--md-on-surface-variant);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+/* パーツカード内「📘 解説」ボタン＆分野ミニバッジ */
+.part-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.field-mini-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.inspect-btn {
+  appearance: none;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--md-on-primary-container);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.inspect-btn:hover {
+  background: rgba(56, 189, 248, 0.24);
+}
+
+/* パーツ工学詳細シート（M3 Extra-Large + HIG Frosted Sheet） */
+.eng-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(5, 8, 13, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 12px)
+    calc(env(safe-area-inset-right, 0px) + 14px)
+    calc(env(safe-area-inset-bottom, 0px) + 12px)
+    calc(env(safe-area-inset-left, 0px) + 14px);
+}
+
+.eng-sheet-backdrop.hidden {
+  display: none;
+}
+
+.eng-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 100%;
+  background: var(--md-surface-container);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: var(--glass-highlight), 0 24px 60px rgba(0, 0, 0, 0.62);
+  border-radius: var(--radius-xl);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.eng-sheet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--md-outline-variant);
+  flex-shrink: 0;
+}
+
+.eng-sheet-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.eng-field-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.eng-sheet-title {
+  margin: 0;
+  font-size: clamp(14px, 2vw, 17px);
+  font-weight: 800;
+}
+
+.eng-close-btn {
+  min-width: 34px;
+  padding: 0 10px;
+  flex-shrink: 0;
+}
+
+.eng-sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.eng-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.eng-block-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--md-primary);
+}
+
+.eng-block p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.54;
+  color: var(--md-on-surface);
+}
+
+.eng-block-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.eng-sim-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.eng-sheet-footer {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--md-outline-variant);
+  flex-shrink: 0;
+}
+
+.sheet-unlock {
+  margin-top: 0;
+}
+
+/* 研究画面：リアルタイム減衰比 ζ ゲージ＆レジームバッジ */
+.regime-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.regime-pill.underdamped {
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
+}
+
+.regime-pill.optimal {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.regime-pill.critical {
+  background: var(--md-success-container);
+  color: #6ee7b7;
+}
+
+.regime-pill.overdamped {
+  background: rgba(168, 85, 247, 0.2);
+  color: #e9d5ff;
+}
+
+.zeta-gauge-wrap {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.zeta-gauge-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--md-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.zeta-gauge-head strong {
+  color: var(--md-on-surface);
+  font-family: var(--font-mono);
+}
+
+.zeta-track {
+  position: relative;
+  height: 10px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 33fr 21fr 14fr 32fr;
+  background: var(--md-surface-container-highest);
+}
+
+.zeta-zone.under {
+  background: rgba(251, 191, 36, 0.48);
+}
+
+.zeta-zone.opt {
+  background: rgba(56, 189, 248, 0.56);
+}
+
+.zeta-zone.crit {
+  background: rgba(52, 211, 153, 0.68);
+}
+
+.zeta-zone.over {
+  background: rgba(168, 85, 247, 0.48);
+}
+
+.zeta-marker {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 4px;
+  transform: translateX(-50%);
+  border-radius: 99px;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+}
+
+.zeta-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--md-on-surface-variant);
+  font-family: var(--font-mono);
+}
+
+.eng-takeaway {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
 /* 狭い・低い横画面スマホ (667x375等) 向け最適化 */
 @media (max-width: 740px) {
   .control-actions {
+    grid-template-columns: 1fr;
+  }
+  .math-cards-grid,
+  .eng-block-two {
     grid-template-columns: 1fr;
   }
 }

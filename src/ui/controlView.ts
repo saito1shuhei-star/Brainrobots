@@ -8,6 +8,8 @@ import { DryFireBench3D } from '../game/renderer3d';
 import {
   CALIBRATION_EXP_GAIN,
   CALIBRATION_TOKEN_COST,
+  clamp,
+  computeEngineeringTelemetry,
   computeStats,
   FREE_TRAIN_EXP_GAIN,
   getExpForNextLevel,
@@ -15,6 +17,7 @@ import {
   MAX_CONTROL_LEVEL,
 } from '../game/stats';
 import type { ControlProfile, Loadout } from '../game/types';
+import { escapeHtml } from './canvasUtils';
 
 export interface ControlViewCallbacks {
   onReturnHome: () => void;
@@ -45,6 +48,7 @@ export class ControlView {
   private presetBtns!: NodeListOf<HTMLButtonElement>;
   private stabBarEl!: HTMLElement;
   private agiBarEl!: HTMLElement;
+  private controlMathEl!: HTMLElement;
   private resetBtnEl!: HTMLButtonElement;
 
   private currentLoadout: Loadout;
@@ -73,17 +77,17 @@ export class ControlView {
           <div class="scene-top-strip">
             <div class="scene-top-left">
               <button type="button" class="pill-btn" data-action="back-home">← ホーム</button>
-              <span class="scene-bar-title">研究・姿勢制御</span>
+              <span class="scene-bar-title">研究・姿勢制御ラボ</span>
               <span class="rt-pill" data-role="top-rt">0 RT</span>
             </div>
-            <button type="button" class="mini-action-btn" data-action="dry-fire">3連射テスト</button>
+            <button type="button" class="mini-action-btn" data-action="dry-fire">3連射ステップ応答</button>
           </div>
           <div class="dryfire-3d-wrap">
             <canvas class="dryfire-3d-canvas" data-role="dryfire-3d"></canvas>
             <canvas class="dryfire-graph-canvas" data-role="dryfire-graph"></canvas>
           </div>
           <p class="hint-text">
-            FC・ジャイロ・センサーの構成とAI熟練度による反動吸収・復帰波形をリアルタイム検証できます。
+            右下オシロスコープで <strong>安定度（青）</strong> と <strong>ピッチ角応答 θ(t)（黄）</strong> の減衰波形を確認できます。スライダーを動かして減衰比 ζ の変化を体感してください。
           </p>
         </section>
 
@@ -115,8 +119,8 @@ export class ControlView {
               <span class="tuning-readout" data-role="tuning-readout">均衡 (50)</span>
             </div>
             <div class="slider-labels">
-              <span>◀ 安定重視（反動抑制）</span>
-              <span>機動重視（高加速旋回）▶</span>
+              <span>◀ 安定重視（高減衰 ζ↑）</span>
+              <span>機動重視（高応答・低ζ）▶</span>
             </div>
             <input
               type="range"
@@ -144,6 +148,8 @@ export class ControlView {
             </div>
           </div>
 
+          <div class="surface-card control-math-card" data-role="control-math"></div>
+
           <div class="surface-card reset-card">
             <button type="button" class="danger-outline-btn" data-action="reset-save">
               全データ初期化（Lv.1・0RTへ戻る）
@@ -169,6 +175,7 @@ export class ControlView {
     this.presetBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-preset]');
     this.stabBarEl = q<HTMLElement>('stab-bar');
     this.agiBarEl = q<HTMLElement>('agi-bar');
+    this.controlMathEl = q<HTMLElement>('control-math');
     this.resetBtnEl = this.root.querySelector('[data-action="reset-save"]') as HTMLButtonElement;
 
     this.bench3d = new DryFireBench3D(
@@ -223,6 +230,7 @@ export class ControlView {
     this.bench3d.setLoadout(loadout);
 
     const stats = computeStats(loadout, control);
+    const eng = computeEngineeringTelemetry(loadout, control);
     const nextExp = getExpForNextLevel(control.level);
     const nextTokens = getTokensForNextLevel(control.level);
     const isMax = control.level >= MAX_CONTROL_LEVEL;
@@ -286,6 +294,56 @@ export class ControlView {
 
     this.stabBarEl.style.width = `${stabilityPct}%`;
     this.agiBarEl.style.width = `${agilityPct}%`;
+
+    // リアルタイム古典制御工学（2次系 PD 制御）解析パネル
+    const zetaMarkerPct = clamp(((eng.dampingRatio - 0.3) / 1.15) * 100, 3, 97);
+    const regimeTip =
+      eng.dampingRegime === 'underdamped'
+        ? 'ζ < 0.68 の不足減衰域：反動後に反対側へ揺り戻し（オーバーシュート）が起きやすい状態。スライダーを安定側へ寄せるか、光ジャイロ／CMG搭載で減衰が締まります。'
+        : eng.dampingRegime === 'optimal'
+          ? 'ζ ≈ 0.7〜0.9 の最適応答域：小さなオーバーシュートを許しつつ高速に収束する、航空機・UAV制御でよく狙うバランス帯です。'
+          : eng.dampingRegime === 'critical'
+            ? 'ζ ≈ 1.0 の臨界減衰域：一切振動（リンギング）せずに理論最短で照準角 0° へ戻る理想的な精密射撃特性です。'
+            : 'ζ > 1.08 の過減衰域：振動ゼロでどっしり安定します。重砲・散弾の連射制御に強い一方、復帰のキレは臨界減衰よりやや緩やかになります。';
+
+    this.controlMathEl.innerHTML = `
+      <div class="section-head">
+        <h2>📐 制御工学・数式リアルタイム解析</h2>
+        <span class="regime-pill ${eng.dampingRegime}">${escapeHtml(eng.dampingRegimeLabel)}</span>
+      </div>
+      <div class="formula-box">
+        <code>I·θ̈ + K_d·θ̇ + K_p·θ = τ_recoil(t)  →  ζ = K_d / (2√(I·K_p))</code>
+        <small>現在構成の代入値：I = ${eng.inertiaKgM2.toFixed(1)} kg·m² ／ K_p = ${Math.round(eng.kpNmPerRad)} N·m/rad ／ K_d = ${Math.round(eng.kdNmsPerRad)} N·m·s/rad</small>
+      </div>
+      <div class="zeta-gauge-wrap">
+        <div class="zeta-gauge-head">
+          <span>減衰比 ζ = <strong>${eng.dampingRatio.toFixed(2)}</strong></span>
+          <span>臨界減衰 ζ = 1.00</span>
+        </div>
+        <div class="zeta-track">
+          <div class="zeta-zone under"></div>
+          <div class="zeta-zone opt"></div>
+          <div class="zeta-zone crit"></div>
+          <div class="zeta-zone over"></div>
+          <div class="zeta-marker" style="left: ${zetaMarkerPct.toFixed(1)}%"></div>
+        </div>
+        <div class="zeta-scale">
+          <span>0.3 不足減衰</span>
+          <span>0.7 最適</span>
+          <span>1.0 臨界</span>
+          <span>1.4+ 過減衰</span>
+        </div>
+      </div>
+      <div class="stats-grid compact">
+        <div class="stat-item"><span>固有角振動数 ωₙ</span><strong>${eng.naturalFreqRadS.toFixed(2)} <small>rad/s (${eng.naturalFreqHz.toFixed(2)}Hz)</small></strong></div>
+        <div class="stat-item"><span>2%整定時間 tₛ</span><strong>${eng.settlingTimeSec.toFixed(2)} s</strong></div>
+        <div class="stat-item"><span>オーバーシュート Mₚ</span><strong>${eng.overshootPct.toFixed(1)} %</strong></div>
+        <div class="stat-item"><span>FF反動相殺率</span><strong>${eng.feedforwardRejectPct} %</strong></div>
+        <div class="stat-item"><span>推力重量比 T/W</span><strong>${eng.thrustToWeight.toFixed(2)}</strong></div>
+        <div class="stat-item"><span>反動角加速 α</span><strong>${eng.recoilAlphaRadS2.toFixed(1)} rad/s²</strong></div>
+      </div>
+      <p class="eng-takeaway">${escapeHtml(regimeTip)}</p>
+    `;
 
     this.resetBtnEl.textContent = this.resetArmed
       ? 'もう一度タップで初期状態に戻す'

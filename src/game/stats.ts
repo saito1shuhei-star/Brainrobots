@@ -154,3 +154,168 @@ export function computeStats(loadout: Loadout, control: ControlProfile): Compute
     frameShape: frame.shape,
   };
 }
+
+export type DampingRegime = 'underdamped' | 'optimal' | 'critical' | 'overdamped';
+
+export interface EngineeringTelemetry {
+  // 1. 構造・剛体力学
+  massKg: number;
+  inertiaKgM2: number;
+  thrustN: number;
+  thrustToWeight: number;
+  linearAccelMs2: number;
+  maxSpeedMs: number;
+  recoilImpulseNs: number;
+  recoilDeltaVMs: number;
+  recoilAlphaRadS2: number;
+
+  // 2. 古典制御工学（2次系回転運動方程式 I·θ̈ + Kd·θ̇ + Kp·θ = τ）
+  kpPerInertia: number;
+  kdPerInertia: number;
+  kpNmPerRad: number;
+  kdNmsPerRad: number;
+  naturalFreqRadS: number;
+  naturalFreqHz: number;
+  dampingRatio: number;
+  dampingRegime: DampingRegime;
+  dampingRegimeLabel: string;
+  settlingTimeSec: number;
+  overshootPct: number;
+  feedforwardRejectPct: number;
+
+  // 3. 熱力学・伝熱収支
+  heatCapacityC: number;
+  coolingRateCs: number;
+  weaponHeatRateCs: number;
+  moveHeatRateCs: number;
+  netFireHeatRateCs: number;
+  thermalTimeConstSec: number;
+  sustainedFireHeatSec: number | null; // null = 熱平衡（過熱せず連続射撃可）
+
+  // 4. 電力収支
+  maxPowerCap: number;
+  grossPowerGen: number;
+  passiveElecDraw: number;
+  netPowerRegen: number;
+  weaponPowerRate: number;
+  movePowerDraw: number;
+  sustainedFirePowerSec: number | null; // null = 電力収支黒字
+}
+
+export function computeEngineeringTelemetry(
+  loadout: Loadout,
+  control: ControlProfile,
+): EngineeringTelemetry {
+  const stats = computeStats(loadout, control);
+  const motor = MOTORS[loadout.motorId];
+  const weapon = WEAPONS[loadout.weaponId];
+  const sensor = SENSORS[loadout.sensorId];
+  const avionics = AVIONICS[loadout.avionicsId];
+  const battery = BATTERIES[loadout.batteryId];
+
+  const massKg = stats.totalMass;
+  const inertiaKgM2 = stats.inertia;
+  const thrustN = stats.effectiveThrust;
+  const thrustToWeight = thrustN / (massKg * 9.81);
+  const linearAccelMs2 = stats.thrustAccel * 0.1;
+  const maxSpeedMs = stats.maxSpeed * 0.1;
+  const recoilImpulseNs = weapon.recoilImpulse;
+  const recoilDeltaVMs = (recoilImpulseNs / massKg) * 0.1;
+  const recoilAlphaRadS2 =
+    weapon.recoilTorque === 0
+      ? 0
+      : (weapon.recoilTorque / inertiaKgM2) * (1 - stats.recoilMitigation);
+
+  // physics.ts の姿勢 PD ループと完全一致する2次系パラメータ
+  const kpPerInertia = 28 + stats.controlSkillFactor * 16;
+  const kdPerInertia = (6.8 + stats.controlSkillFactor * 2.5) * stats.dampingFactor;
+  const kpNmPerRad = kpPerInertia * inertiaKgM2;
+  const kdNmsPerRad = kdPerInertia * inertiaKgM2;
+  const naturalFreqRadS = Math.sqrt(kpPerInertia);
+  const naturalFreqHz = naturalFreqRadS / (Math.PI * 2);
+  const dampingRatio = kdPerInertia / (2 * naturalFreqRadS);
+
+  let dampingRegime: DampingRegime;
+  let dampingRegimeLabel: string;
+  if (dampingRatio < 0.68) {
+    dampingRegime = 'underdamped';
+    dampingRegimeLabel = '不足減衰（振動・機敏）';
+  } else if (dampingRatio < 0.92) {
+    dampingRegime = 'optimal';
+    dampingRegimeLabel = '最適減衰（高応答・小振動）';
+  } else if (dampingRatio <= 1.08) {
+    dampingRegime = 'critical';
+    dampingRegimeLabel = '臨界減衰（無振動・最速収束）';
+  } else {
+    dampingRegime = 'overdamped';
+    dampingRegimeLabel = '過減衰（無振動・重厚安定）';
+  }
+
+  const overshootPct =
+    dampingRatio < 1
+      ? Math.exp((-Math.PI * dampingRatio) / Math.sqrt(1 - dampingRatio * dampingRatio)) * 100
+      : 0;
+  // 2%整定時間の近似（過減衰では遅い極 s = -ωn(ζ - √(ζ²-1)) を使う）
+  const dominantDecay =
+    dampingRatio <= 1
+      ? Math.max(0.1, dampingRatio * naturalFreqRadS)
+      : Math.max(
+          0.1,
+          naturalFreqRadS * (dampingRatio - Math.sqrt(dampingRatio * dampingRatio - 1)),
+        );
+  const settlingTimeSec = 4 / dominantDecay;
+  const feedforwardRejectPct = Math.round(stats.recoilMitigation * 100);
+
+  // 熱収支
+  const weaponHeatRateCs = weapon.heatPerShot / Math.max(0.05, weapon.fireInterval);
+  const netFireHeatRateCs = weaponHeatRateCs - stats.coolingRate;
+  const thermalTimeConstSec = stats.heatCapacity / Math.max(0.5, stats.coolingRate);
+  const sustainedFireHeatSec =
+    netFireHeatRateCs > 0.15 ? stats.heatCapacity / netFireHeatRateCs : null;
+
+  // 電力収支
+  const grossPowerGen = battery.powerRegen + motor.powerAuxRegen;
+  const passiveElecDraw = sensor.powerDrawPassive + avionics.powerDrawPassive;
+  const weaponPowerRate = weapon.powerPerShot / Math.max(0.05, weapon.fireInterval);
+  const netPowerDrainFire = weaponPowerRate - stats.powerRegen;
+  const sustainedFirePowerSec =
+    netPowerDrainFire > 0.15 ? stats.maxPower / netPowerDrainFire : null;
+
+  return {
+    massKg,
+    inertiaKgM2,
+    thrustN,
+    thrustToWeight,
+    linearAccelMs2,
+    maxSpeedMs,
+    recoilImpulseNs,
+    recoilDeltaVMs,
+    recoilAlphaRadS2,
+    kpPerInertia,
+    kdPerInertia,
+    kpNmPerRad,
+    kdNmsPerRad,
+    naturalFreqRadS,
+    naturalFreqHz,
+    dampingRatio,
+    dampingRegime,
+    dampingRegimeLabel,
+    settlingTimeSec,
+    overshootPct,
+    feedforwardRejectPct,
+    heatCapacityC: stats.heatCapacity,
+    coolingRateCs: stats.coolingRate,
+    weaponHeatRateCs,
+    moveHeatRateCs: stats.heatMove,
+    netFireHeatRateCs,
+    thermalTimeConstSec,
+    sustainedFireHeatSec,
+    maxPowerCap: stats.maxPower,
+    grossPowerGen,
+    passiveElecDraw,
+    netPowerRegen: stats.powerRegen,
+    weaponPowerRate,
+    movePowerDraw: stats.powerDrawMove,
+    sustainedFirePowerSec,
+  };
+}

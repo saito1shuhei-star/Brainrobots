@@ -2330,36 +2330,59 @@ export class DryFireBench3D {
     const ctx = sync2dOverlayCanvas(this.graphCanvas, width, height);
     if (!ctx) return;
 
-    ctx.fillStyle = 'rgba(13, 21, 31, 0.86)';
+    ctx.fillStyle = 'rgba(10, 16, 25, 0.88)';
     ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = '#233244';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
 
-    const line70Y = height * (1 - 0.7);
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
-    ctx.setLineDash([4, 4]);
+    // ゼロ基準線（ピッチ角 θ = 0°）
+    const midY = height * 0.55;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.setLineDash([3, 3]);
     ctx.beginPath();
-    ctx.moveTo(0, line70Y);
-    ctx.lineTo(width, line70Y);
+    ctx.moveTo(0, midY);
+    ctx.lineTo(width, midY);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.strokeStyle = sim.stability >= 70 ? '#22d3ee' : '#f59e0b';
-    ctx.lineWidth = 2;
+    // 安定度波形（シアン）
+    ctx.strokeStyle = sim.stability >= 70 ? '#38bdf8' : '#fb7185';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     const len = sim.history.length;
     for (let i = 0; i < len; i++) {
       const px = (i / Math.max(1, len - 1)) * width;
-      const py = height * (1 - sim.history[i] / 100);
+      const py = height * (1 - (sim.history[i] / 100) * 0.82 - 0.06);
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
     ctx.stroke();
 
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    // ピッチ角応答波形 θ(t)（アンバー：減衰比 ζ によるリンギング／臨界減衰を可視化）
+    const pLen = sim.pitchHistory.length;
+    if (pLen > 1) {
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (let i = 0; i < pLen; i++) {
+        const px = (i / Math.max(1, pLen - 1)) * width;
+        const normPitch = clamp(sim.pitchHistory[i] / 0.34, -1, 1);
+        const py = midY - normPitch * (height * 0.36);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    const pitchDeg = (sim.pitch * 180) / Math.PI;
+    const sign = pitchDeg >= 0 ? '+' : '';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(`安定度 ${Math.round(sim.stability)}%`, 6, 13);
+    ctx.fillText(`Stab ${Math.round(sim.stability)}%`, 6, 12);
+    ctx.fillStyle = '#fde68a';
+    ctx.textAlign = 'right';
+    ctx.fillText(`θ ${sign}${pitchDeg.toFixed(1)}°`, width - 6, 12);
   }
 }
