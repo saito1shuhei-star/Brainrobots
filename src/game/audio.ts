@@ -367,6 +367,234 @@ export class SoundEngine {
           gain: 0.14 * v,
         });
         break;
+
+      case 'gau19_rotary':
+        this.playTone({
+          ctx,
+          type: 'sawtooth',
+          startFreq: 310,
+          endFreq: 95,
+          startTime: now,
+          duration: 0.042,
+          gain: 0.14 * v,
+          filterFreq: lpf ?? 2600,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now,
+          duration: 0.032,
+          gain: 0.12 * v,
+          filterType: 'bandpass',
+          startFreq: 2100,
+          endFreq: 900,
+          q: 1.6,
+        });
+        break;
+
+      case 'airburst_30':
+        this.playTone({
+          ctx,
+          type: 'square',
+          startFreq: 165,
+          endFreq: 48,
+          startTime: now,
+          duration: 0.12,
+          gain: 0.2 * v,
+          filterFreq: lpf ?? 1600,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now,
+          duration: 0.09,
+          gain: 0.18 * v,
+          filterType: 'bandpass',
+          startFreq: 1100,
+          endFreq: 340,
+          q: 1.2,
+        });
+        break;
+
+      case 'fpv_bomblet':
+        this.playTone({
+          ctx,
+          type: 'sine',
+          startFreq: 180,
+          endFreq: 52,
+          startTime: now,
+          duration: 0.14,
+          gain: 0.22 * v,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now,
+          duration: 0.11,
+          gain: 0.14 * v,
+          filterType: 'lowpass',
+          startFreq: 900,
+          endFreq: 260,
+        });
+        break;
+
+      case 'apkws_rocket':
+        this.playNoise({
+          ctx,
+          startTime: now,
+          duration: 0.24,
+          gain: 0.2 * v,
+          filterType: 'bandpass',
+          startFreq: 1200,
+          endFreq: 3200,
+          q: 1.4,
+        });
+        this.playTone({
+          ctx,
+          type: 'triangle',
+          startFreq: 340,
+          endFreq: 120,
+          startTime: now,
+          duration: 0.1,
+          gain: 0.13 * v,
+        });
+        break;
+
+      case 'mam_l_glide':
+        this.playTone({
+          ctx,
+          type: 'triangle',
+          startFreq: 680,
+          endFreq: 240,
+          startTime: now,
+          duration: 0.14,
+          gain: 0.14 * v,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now + 0.02,
+          duration: 0.16,
+          gain: 0.12 * v,
+          filterType: 'bandpass',
+          startFreq: 1600,
+          endFreq: 620,
+          q: 2.2,
+        });
+        break;
+
+      case 'lancet_loiter':
+        this.playTone({
+          ctx,
+          type: 'sawtooth',
+          startFreq: 420,
+          endFreq: 760,
+          startTime: now,
+          duration: 0.16,
+          gain: 0.12 * v,
+          filterFreq: lpf ?? 2400,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now,
+          duration: 0.14,
+          gain: 0.11 * v,
+          filterType: 'highpass',
+          startFreq: 1800,
+        });
+        break;
+
+      case 'ba7_tandem':
+        this.playTone({
+          ctx,
+          type: 'sine',
+          startFreq: 190,
+          endFreq: 56,
+          startTime: now,
+          duration: 0.16,
+          gain: 0.23 * v,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now,
+          duration: 0.22,
+          gain: 0.2 * v,
+          filterType: 'bandpass',
+          startFreq: 1050,
+          endFreq: 2900,
+          q: 1.5,
+        });
+        break;
+
+      case 'brimstone_salvo':
+        this.playTone({
+          ctx,
+          type: 'sine',
+          startFreq: 1420,
+          endFreq: 960,
+          startTime: now,
+          duration: 0.06,
+          gain: 0.11 * v,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now + 0.02,
+          duration: 0.24,
+          gain: 0.2 * v,
+          filterType: 'bandpass',
+          startFreq: 900,
+          endFreq: 2700,
+          q: 1.7,
+        });
+        break;
+
+      case 'spike_nlos':
+        this.playTone({
+          ctx,
+          type: 'triangle',
+          startFreq: 940,
+          endFreq: 310,
+          startTime: now,
+          duration: 0.13,
+          gain: 0.16 * v,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now,
+          duration: 0.2,
+          gain: 0.15 * v,
+          filterType: 'bandpass',
+          startFreq: 1400,
+          endFreq: 2400,
+          q: 2.0,
+        });
+        break;
+
+      case 'ew_hpm_emitter':
+        this.playTone({
+          ctx,
+          type: 'sawtooth',
+          startFreq: 2400,
+          endFreq: 180,
+          startTime: now,
+          duration: 0.16,
+          gain: 0.16 * v,
+          filterFreq: lpf ?? 3400,
+        });
+        this.playTone({
+          ctx,
+          type: 'sine',
+          startFreq: 130,
+          endFreq: 68,
+          startTime: now,
+          duration: 0.18,
+          gain: 0.2 * v,
+        });
+        this.playNoise({
+          ctx,
+          startTime: now,
+          duration: 0.12,
+          gain: 0.13 * v,
+          filterType: 'highpass',
+          startFreq: 2600,
+        });
+        break;
     }
   }
 

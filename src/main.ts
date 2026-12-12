@@ -5,11 +5,15 @@ import {
   isMissionUnlocked,
 } from './data/missions';
 import {
+  AVIONICS,
+  BATTERIES,
+  COOLINGS,
   DEFAULT_LOADOUT,
   FRAMES,
   INITIAL_UNLOCKED_PARTS,
-  PROPULSIONS,
-  THERMALS,
+  MOTORS,
+  PROPULSORS,
+  SENSORS,
   WEAPONS,
 } from './data/parts';
 import { SoundEngine } from './game/audio';
@@ -34,18 +38,22 @@ import {
   MAX_CONTROL_LEVEL,
 } from './game/stats';
 import type {
+  AvionicsId,
+  BatteryId,
   BattleState,
+  CoolingId,
   FrameId,
   Loadout,
   LoadoutPreset,
   MissionRank,
   MissionRecord,
+  MotorId,
   PartCategory,
-  PropulsionId,
+  PropulsorId,
   SaveData,
   SceneId,
+  SensorId,
   TacticalOrders,
-  ThermalId,
   UnlockedParts,
   WeaponId,
 } from './game/types';
@@ -54,15 +62,41 @@ import { ControlView } from './ui/controlView';
 import { CustomView } from './ui/customView';
 import { HomeView } from './ui/homeView';
 
-const SAVE_KEY = 'brainrobots_v03_save';
-const LEGACY_KEYS = ['brainrobots_v02_save', 'brainrobots_v01_save'] as const;
+const SAVE_KEY = 'brainrobots_v07_save';
+const LEGACY_KEYS = [
+  'brainrobots_v03_save',
+  'brainrobots_v02_save',
+  'brainrobots_v01_save',
+] as const;
+
+const LEGACY_PROPULSION_MAP: Record<string, { motorId: MotorId; propulsorId: PropulsorId }> = {
+  ducted_quad: { motorId: 'bldc_outrunner', propulsorId: 'ducted_quad_fan' },
+  impeller_rcs: { motorId: 'axial_flux', propulsorId: 'impeller_rcs_pack' },
+  micro_turbine: { motorId: 'micro_turboshaft', propulsorId: 'ducted_quad_fan' },
+  vector_nozzle: { motorId: 'halbach_servo', propulsorId: 'vector_nozzle_3d' },
+  pulse_det: { motorId: 'pde_combustor', propulsorId: 'vector_nozzle_3d' },
+  ion_grid: { motorId: 'hall_ion_core', propulsorId: 'ion_grid_emitter' },
+};
+
+const LEGACY_THERMAL_MAP: Record<string, { batteryId: BatteryId; coolingId: CoolingId }> = {
+  solid_state: { batteryId: 'solid_state_cell', coolingId: 'al_heatsink' },
+  cap_liquid: { batteryId: 'supercap_burst', coolingId: 'micro_liquid_loop' },
+  pcm_fin: { batteryId: 'solid_state_cell', coolingId: 'pcm_thermal_sink' },
+  fuel_cell: { batteryId: 'fuel_cell_hb', coolingId: 'cu_vapor_chamber' },
+  phase_radiator: { batteryId: 'supercap_burst', coolingId: 'phase_radiator_wing' },
+  flywheel_sc: { batteryId: 'flywheel_sc_pwr', coolingId: 'micro_liquid_loop' },
+};
 
 function cloneInitialUnlocked(): UnlockedParts {
   return {
     frames: [...INITIAL_UNLOCKED_PARTS.frames],
-    propulsions: [...INITIAL_UNLOCKED_PARTS.propulsions],
+    motors: [...INITIAL_UNLOCKED_PARTS.motors],
+    propulsors: [...INITIAL_UNLOCKED_PARTS.propulsors],
     weapons: [...INITIAL_UNLOCKED_PARTS.weapons],
-    thermals: [...INITIAL_UNLOCKED_PARTS.thermals],
+    sensors: [...INITIAL_UNLOCKED_PARTS.sensors],
+    avionics: [...INITIAL_UNLOCKED_PARTS.avionics],
+    batteries: [...INITIAL_UNLOCKED_PARTS.batteries],
+    coolings: [...INITIAL_UNLOCKED_PARTS.coolings],
   };
 }
 
@@ -106,27 +140,66 @@ function uniqueValid<T extends string>(
   return Array.from(set);
 }
 
-function sanitizePresetLoadout(raw: unknown): Loadout | null {
+interface LegacyLoadoutLike extends Partial<Loadout> {
+  propulsionId?: string;
+  thermalId?: string;
+}
+
+interface LegacyUnlockedLike extends Partial<UnlockedParts> {
+  propulsions?: unknown;
+  thermals?: unknown;
+}
+
+function migrateLoadoutObject(raw: unknown): Loadout | null {
   if (!raw || typeof raw !== 'object') return null;
-  const candidate = raw as Partial<Loadout>;
-  if (
-    typeof candidate.frameId === 'string' &&
-    candidate.frameId in FRAMES &&
-    typeof candidate.propulsionId === 'string' &&
-    candidate.propulsionId in PROPULSIONS &&
-    typeof candidate.weaponId === 'string' &&
-    candidate.weaponId in WEAPONS &&
-    typeof candidate.thermalId === 'string' &&
-    candidate.thermalId in THERMALS
-  ) {
-    return {
-      frameId: candidate.frameId as FrameId,
-      propulsionId: candidate.propulsionId as PropulsionId,
-      weaponId: candidate.weaponId as WeaponId,
-      thermalId: candidate.thermalId as ThermalId,
-    };
-  }
-  return null;
+  const cand = raw as LegacyLoadoutLike;
+
+  const hasAnyValidField =
+    (typeof cand.frameId === 'string' && cand.frameId in FRAMES) ||
+    (typeof cand.weaponId === 'string' && cand.weaponId in WEAPONS) ||
+    (typeof cand.motorId === 'string' && cand.motorId in MOTORS) ||
+    (typeof cand.propulsionId === 'string' && cand.propulsionId in LEGACY_PROPULSION_MAP);
+  if (!hasAnyValidField) return null;
+
+  const legacyProp =
+    typeof cand.propulsionId === 'string' ? LEGACY_PROPULSION_MAP[cand.propulsionId] : undefined;
+  const legacyThermal =
+    typeof cand.thermalId === 'string' ? LEGACY_THERMAL_MAP[cand.thermalId] : undefined;
+
+  return {
+    frameId:
+      typeof cand.frameId === 'string' && cand.frameId in FRAMES
+        ? (cand.frameId as FrameId)
+        : DEFAULT_LOADOUT.frameId,
+    motorId:
+      typeof cand.motorId === 'string' && cand.motorId in MOTORS
+        ? (cand.motorId as MotorId)
+        : (legacyProp?.motorId ?? DEFAULT_LOADOUT.motorId),
+    propulsorId:
+      typeof cand.propulsorId === 'string' && cand.propulsorId in PROPULSORS
+        ? (cand.propulsorId as PropulsorId)
+        : (legacyProp?.propulsorId ?? DEFAULT_LOADOUT.propulsorId),
+    weaponId:
+      typeof cand.weaponId === 'string' && cand.weaponId in WEAPONS
+        ? (cand.weaponId as WeaponId)
+        : DEFAULT_LOADOUT.weaponId,
+    sensorId:
+      typeof cand.sensorId === 'string' && cand.sensorId in SENSORS
+        ? (cand.sensorId as SensorId)
+        : DEFAULT_LOADOUT.sensorId,
+    avionicsId:
+      typeof cand.avionicsId === 'string' && cand.avionicsId in AVIONICS
+        ? (cand.avionicsId as AvionicsId)
+        : DEFAULT_LOADOUT.avionicsId,
+    batteryId:
+      typeof cand.batteryId === 'string' && cand.batteryId in BATTERIES
+        ? (cand.batteryId as BatteryId)
+        : (legacyThermal?.batteryId ?? DEFAULT_LOADOUT.batteryId),
+    coolingId:
+      typeof cand.coolingId === 'string' && cand.coolingId in COOLINGS
+        ? (cand.coolingId as CoolingId)
+        : (legacyThermal?.coolingId ?? DEFAULT_LOADOUT.coolingId),
+  };
 }
 
 const RANK_ORDER: Record<MissionRank, number> = { S: 3, A: 2, B: 1 };
@@ -134,48 +207,72 @@ const RANK_ORDER: Record<MissionRank, number> = { S: 3, A: 2, B: 1 };
 export function migrateSaveData(raw: string | null): SaveData {
   if (!raw) return createDefaultSave();
   try {
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    const parsed = JSON.parse(raw) as Partial<SaveData> & {
+      loadout?: LegacyLoadoutLike;
+      unlockedParts?: LegacyUnlockedLike;
+    };
     const def = createDefaultSave();
+    const migratedLoadout = migrateLoadoutObject(parsed.loadout) ?? def.loadout;
 
-    const frameId: FrameId =
-      parsed.loadout?.frameId && parsed.loadout.frameId in FRAMES
-        ? parsed.loadout.frameId
-        : def.loadout.frameId;
-    const propulsionId: PropulsionId =
-      parsed.loadout?.propulsionId && parsed.loadout.propulsionId in PROPULSIONS
-        ? parsed.loadout.propulsionId
-        : def.loadout.propulsionId;
-    const weaponId: WeaponId =
-      parsed.loadout?.weaponId && parsed.loadout.weaponId in WEAPONS
-        ? parsed.loadout.weaponId
-        : def.loadout.weaponId;
-    const thermalId: ThermalId =
-      parsed.loadout?.thermalId && parsed.loadout.thermalId in THERMALS
-        ? parsed.loadout.thermalId
-        : def.loadout.thermalId;
+    // 旧 v0.1〜v0.6.1 の propulsions / thermals 解放状況も新細分化カテゴリへ自動移行
+    const legacyMotors: MotorId[] = [];
+    const legacyPropulsors: PropulsorId[] = [];
+    if (Array.isArray(parsed.unlockedParts?.propulsions)) {
+      for (const pid of parsed.unlockedParts.propulsions) {
+        if (typeof pid === 'string' && pid in LEGACY_PROPULSION_MAP) {
+          legacyMotors.push(LEGACY_PROPULSION_MAP[pid].motorId);
+          legacyPropulsors.push(LEGACY_PROPULSION_MAP[pid].propulsorId);
+        }
+      }
+    }
+    const legacyBatteries: BatteryId[] = [];
+    const legacyCoolings: CoolingId[] = [];
+    if (Array.isArray(parsed.unlockedParts?.thermals)) {
+      for (const tid of parsed.unlockedParts.thermals) {
+        if (typeof tid === 'string' && tid in LEGACY_THERMAL_MAP) {
+          legacyBatteries.push(LEGACY_THERMAL_MAP[tid].batteryId);
+          legacyCoolings.push(LEGACY_THERMAL_MAP[tid].coolingId);
+        }
+      }
+    }
 
-    // 既存セーブで装備していたパーツは自動解放扱いにして破損を防ぐ
     const unlockedParts: UnlockedParts = {
-      frames: uniqueValid<FrameId>(
-        parsed.unlockedParts?.frames,
-        FRAMES,
-        [...INITIAL_UNLOCKED_PARTS.frames, frameId],
-      ),
-      propulsions: uniqueValid<PropulsionId>(
-        parsed.unlockedParts?.propulsions,
-        PROPULSIONS,
-        [...INITIAL_UNLOCKED_PARTS.propulsions, propulsionId],
-      ),
-      weapons: uniqueValid<WeaponId>(
-        parsed.unlockedParts?.weapons,
-        WEAPONS,
-        [...INITIAL_UNLOCKED_PARTS.weapons, weaponId],
-      ),
-      thermals: uniqueValid<ThermalId>(
-        parsed.unlockedParts?.thermals,
-        THERMALS,
-        [...INITIAL_UNLOCKED_PARTS.thermals, thermalId],
-      ),
+      frames: uniqueValid<FrameId>(parsed.unlockedParts?.frames, FRAMES, [
+        ...INITIAL_UNLOCKED_PARTS.frames,
+        migratedLoadout.frameId,
+      ]),
+      motors: uniqueValid<MotorId>(parsed.unlockedParts?.motors, MOTORS, [
+        ...INITIAL_UNLOCKED_PARTS.motors,
+        ...legacyMotors,
+        migratedLoadout.motorId,
+      ]),
+      propulsors: uniqueValid<PropulsorId>(parsed.unlockedParts?.propulsors, PROPULSORS, [
+        ...INITIAL_UNLOCKED_PARTS.propulsors,
+        ...legacyPropulsors,
+        migratedLoadout.propulsorId,
+      ]),
+      weapons: uniqueValid<WeaponId>(parsed.unlockedParts?.weapons, WEAPONS, [
+        ...INITIAL_UNLOCKED_PARTS.weapons,
+        migratedLoadout.weaponId,
+      ]),
+      sensors: uniqueValid<SensorId>(parsed.unlockedParts?.sensors, SENSORS, [
+        ...INITIAL_UNLOCKED_PARTS.sensors,
+        migratedLoadout.sensorId,
+      ]),
+      avionics: uniqueValid<AvionicsId>(parsed.unlockedParts?.avionics, AVIONICS, [
+        ...INITIAL_UNLOCKED_PARTS.avionics,
+        migratedLoadout.avionicsId,
+      ]),
+      batteries: uniqueValid<BatteryId>(parsed.unlockedParts?.batteries, BATTERIES, [
+        ...INITIAL_UNLOCKED_PARTS.batteries,
+        ...legacyBatteries,
+        migratedLoadout.batteryId,
+      ]),
+      coolings: uniqueValid<CoolingId>(parsed.unlockedParts?.coolings, COOLINGS, [
+        ...INITIAL_UNLOCKED_PARTS.coolings,
+        ...legacyCoolings,
+        migratedLoadout.coolingId,
+      ]),
     };
 
     const missionRecords: Record<string, MissionRecord> = {};
@@ -199,7 +296,7 @@ export function migrateSaveData(raw: string | null): SaveData {
       for (let i = 0; i < 3; i++) {
         const slot = parsed.presets[i];
         if (!slot || typeof slot !== 'object') continue;
-        const validLoadout = sanitizePresetLoadout(slot.loadout);
+        const validLoadout = migrateLoadoutObject(slot.loadout);
         presets[i] = {
           name:
             typeof slot.name === 'string' && slot.name.trim().length > 0
@@ -225,7 +322,7 @@ export function migrateSaveData(raw: string | null): SaveData {
       : def.selectedMissionId;
 
     return {
-      loadout: { frameId, propulsionId, weaponId, thermalId },
+      loadout: migratedLoadout,
       control: { level, exp, tuning },
       selectedMissionId,
       researchTokens,
@@ -247,7 +344,8 @@ function loadSaveData(): SaveData {
     const raw =
       localStorage.getItem(SAVE_KEY) ??
       localStorage.getItem(LEGACY_KEYS[0]) ??
-      localStorage.getItem(LEGACY_KEYS[1]);
+      localStorage.getItem(LEGACY_KEYS[1]) ??
+      localStorage.getItem(LEGACY_KEYS[2]);
     return migrateSaveData(raw);
   } catch {
     return createDefaultSave();
@@ -329,7 +427,6 @@ class AppController {
     this.battleView = new BattleView(this.panelBattle, {
       onStartBattle: () => this.startBattleFromUi(),
       onSyncInput: (input) => {
-        // turnDeltaRad は加算バッファなので上書きせず維持
         const pendingTurn = this.battleState.playerInput.turnDeltaRad;
         this.battleState.playerInput = { ...input, turnDeltaRad: pendingTurn };
       },
@@ -493,18 +590,22 @@ class AppController {
 
   private handleLoadPreset(slotIndex: number): void {
     if (slotIndex < 0 || slotIndex >= this.save.presets.length) return;
-    const presetLoadout = this.save.presets[slotIndex]?.loadout;
-    if (!presetLoadout) return;
+    const p = this.save.presets[slotIndex]?.loadout;
+    if (!p) return;
     const u = this.save.unlockedParts;
     if (
-      !u.frames.includes(presetLoadout.frameId) ||
-      !u.propulsions.includes(presetLoadout.propulsionId) ||
-      !u.weapons.includes(presetLoadout.weaponId) ||
-      !u.thermals.includes(presetLoadout.thermalId)
+      !u.frames.includes(p.frameId) ||
+      !u.motors.includes(p.motorId) ||
+      !u.propulsors.includes(p.propulsorId) ||
+      !u.weapons.includes(p.weaponId) ||
+      !u.sensors.includes(p.sensorId) ||
+      !u.avionics.includes(p.avionicsId) ||
+      !u.batteries.includes(p.batteryId) ||
+      !u.coolings.includes(p.coolingId)
     ) {
       return;
     }
-    this.save.loadout = { ...presetLoadout };
+    this.save.loadout = { ...p };
     persistSaveData(this.save);
     this.sound.unlock();
     this.sound.playLockOn();
@@ -523,45 +624,83 @@ class AppController {
   }
 
   private handleUnlockPart(category: PartCategory, partId: string): void {
-    const unlocked = this.save.unlockedParts;
+    const u = this.save.unlockedParts;
     let unlockedNow = false;
+
     if (category === 'frame' && partId in FRAMES) {
       const id = partId as FrameId;
       const cost = FRAMES[id].unlockCost;
-      if (!unlocked.frames.includes(id) && this.save.researchTokens >= cost) {
+      if (!u.frames.includes(id) && this.save.researchTokens >= cost) {
         this.save.researchTokens -= cost;
-        unlocked.frames.push(id);
+        u.frames.push(id);
         this.save.loadout = { ...this.save.loadout, frameId: id };
         unlockedNow = true;
       }
-    } else if (category === 'propulsion' && partId in PROPULSIONS) {
-      const id = partId as PropulsionId;
-      const cost = PROPULSIONS[id].unlockCost;
-      if (!unlocked.propulsions.includes(id) && this.save.researchTokens >= cost) {
+    } else if (category === 'motor' && partId in MOTORS) {
+      const id = partId as MotorId;
+      const cost = MOTORS[id].unlockCost;
+      if (!u.motors.includes(id) && this.save.researchTokens >= cost) {
         this.save.researchTokens -= cost;
-        unlocked.propulsions.push(id);
-        this.save.loadout = { ...this.save.loadout, propulsionId: id };
+        u.motors.push(id);
+        this.save.loadout = { ...this.save.loadout, motorId: id };
+        unlockedNow = true;
+      }
+    } else if (category === 'propulsor' && partId in PROPULSORS) {
+      const id = partId as PropulsorId;
+      const cost = PROPULSORS[id].unlockCost;
+      if (!u.propulsors.includes(id) && this.save.researchTokens >= cost) {
+        this.save.researchTokens -= cost;
+        u.propulsors.push(id);
+        this.save.loadout = { ...this.save.loadout, propulsorId: id };
         unlockedNow = true;
       }
     } else if (category === 'weapon' && partId in WEAPONS) {
       const id = partId as WeaponId;
       const cost = WEAPONS[id].unlockCost;
-      if (!unlocked.weapons.includes(id) && this.save.researchTokens >= cost) {
+      if (!u.weapons.includes(id) && this.save.researchTokens >= cost) {
         this.save.researchTokens -= cost;
-        unlocked.weapons.push(id);
+        u.weapons.push(id);
         this.save.loadout = { ...this.save.loadout, weaponId: id };
         unlockedNow = true;
       }
-    } else if (category === 'thermal' && partId in THERMALS) {
-      const id = partId as ThermalId;
-      const cost = THERMALS[id].unlockCost;
-      if (!unlocked.thermals.includes(id) && this.save.researchTokens >= cost) {
+    } else if (category === 'sensor' && partId in SENSORS) {
+      const id = partId as SensorId;
+      const cost = SENSORS[id].unlockCost;
+      if (!u.sensors.includes(id) && this.save.researchTokens >= cost) {
         this.save.researchTokens -= cost;
-        unlocked.thermals.push(id);
-        this.save.loadout = { ...this.save.loadout, thermalId: id };
+        u.sensors.push(id);
+        this.save.loadout = { ...this.save.loadout, sensorId: id };
+        unlockedNow = true;
+      }
+    } else if (category === 'avionics' && partId in AVIONICS) {
+      const id = partId as AvionicsId;
+      const cost = AVIONICS[id].unlockCost;
+      if (!u.avionics.includes(id) && this.save.researchTokens >= cost) {
+        this.save.researchTokens -= cost;
+        u.avionics.push(id);
+        this.save.loadout = { ...this.save.loadout, avionicsId: id };
+        unlockedNow = true;
+      }
+    } else if (category === 'battery' && partId in BATTERIES) {
+      const id = partId as BatteryId;
+      const cost = BATTERIES[id].unlockCost;
+      if (!u.batteries.includes(id) && this.save.researchTokens >= cost) {
+        this.save.researchTokens -= cost;
+        u.batteries.push(id);
+        this.save.loadout = { ...this.save.loadout, batteryId: id };
+        unlockedNow = true;
+      }
+    } else if (category === 'cooling' && partId in COOLINGS) {
+      const id = partId as CoolingId;
+      const cost = COOLINGS[id].unlockCost;
+      if (!u.coolings.includes(id) && this.save.researchTokens >= cost) {
+        this.save.researchTokens -= cost;
+        u.coolings.push(id);
+        this.save.loadout = { ...this.save.loadout, coolingId: id };
         unlockedNow = true;
       }
     }
+
     if (unlockedNow) {
       this.sound.unlock();
       this.sound.playUnlock();

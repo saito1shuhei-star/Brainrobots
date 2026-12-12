@@ -69,12 +69,12 @@ export class ControlView {
   private buildDom(): void {
     this.root.innerHTML = `
       <div class="split-layout">
-        <section class="split-left card control-bench-pane">
+        <section class="split-left surface-card control-bench-pane">
           <div class="scene-top-strip">
             <div class="scene-top-left">
-              <button type="button" class="osd-btn" data-action="back-home">← ホーム</button>
-              <span class="scene-bar-title">研究（姿勢制御）</span>
-              <span class="rt-pill" data-role="top-rt">所持 0 RT</span>
+              <button type="button" class="pill-btn" data-action="back-home">← ホーム</button>
+              <span class="scene-bar-title">研究・姿勢制御</span>
+              <span class="rt-pill" data-role="top-rt">0 RT</span>
             </div>
             <button type="button" class="mini-action-btn" data-action="dry-fire">3連射テスト</button>
           </div>
@@ -83,33 +83,33 @@ export class ControlView {
             <canvas class="dryfire-graph-canvas" data-role="dryfire-graph"></canvas>
           </div>
           <p class="hint-text">
-            3D機体のノーズ跳ね上がり・砲身後座・散布コーン開閉・RCS復帰速度を確認できます。
+            FC・ジャイロ・センサーの構成とAI熟練度による反動吸収・復帰波形をリアルタイム検証できます。
           </p>
         </section>
 
         <section class="split-right">
-          <div class="card">
+          <div class="surface-card">
             <div class="section-head">
               <h2>姿勢制御 AI 熟練度</h2>
               <div class="badge-pair">
-                <span class="rt-pill" data-role="ctrl-rt">所持 0 RT</span>
+                <span class="rt-pill" data-role="ctrl-rt">0 RT</span>
                 <span class="lv-badge" data-role="lv-badge">Lv.1</span>
               </div>
             </div>
             <div class="exp-row">
               <div class="meter-track"><div class="meter-fill power" data-role="exp-fill"></div></div>
-              <span class="exp-text" data-role="exp-text">学習データ 0 / 60</span>
+              <span class="exp-text" data-role="exp-text">学習データ 0 / 50</span>
             </div>
             <div class="stats-grid compact" data-role="control-stats"></div>
             <div class="control-actions">
-              <button type="button" class="primary-btn" data-action="level-up">制御モデルを学習</button>
+              <button type="button" class="primary-btn" data-action="level-up">レベルアップ</button>
               <button type="button" class="secondary-btn" data-action="calibrate">
-                キャリブレーション訓練 (-1 RT / +50 EXP)
+                試射訓練 (+25 EXP)
               </button>
             </div>
           </div>
 
-          <div class="card">
+          <div class="surface-card">
             <div class="section-head">
               <h2>制御特性チューニング</h2>
               <span class="tuning-readout" data-role="tuning-readout">均衡 (50)</span>
@@ -127,7 +127,7 @@ export class ControlView {
               data-role="tuning-slider"
               aria-label="安定と機動のチューニング"
             />
-            <div class="preset-row">
+            <div class="segmented-row">
               <button type="button" class="preset-btn" data-preset="20">安定型 (20)</button>
               <button type="button" class="preset-btn" data-preset="50">均衡型 (50)</button>
               <button type="button" class="preset-btn" data-preset="80">機動型 (80)</button>
@@ -144,7 +144,7 @@ export class ControlView {
             </div>
           </div>
 
-          <div class="card reset-card">
+          <div class="surface-card reset-card">
             <button type="button" class="danger-outline-btn" data-action="reset-save">
               全データ初期化（Lv.1・0RTへ戻る）
             </button>
@@ -233,35 +233,39 @@ export class ControlView {
 
     const stabilityPct = Math.round((100 - control.tuning) * 0.6 + 40);
     const agilityPct = Math.round(control.tuning * 0.6 + 40);
+    const leadPct = Math.min(
+      100,
+      Math.round((0.45 + stats.controlSkillFactor * 0.48 + stats.leadAccuracyBonus) * 100),
+    );
 
     this.lvBadgeEl.textContent = `Lv.${control.level}${isMax ? ' MAX' : ''}`;
-    this.topRtBadgeEl.textContent = `所持 ${researchTokens} RT`;
-    this.rtBadgeEl.textContent = `所持 ${researchTokens} RT`;
+    this.topRtBadgeEl.textContent = `${researchTokens} RT`;
+    this.rtBadgeEl.textContent = `${researchTokens} RT`;
     this.expFillEl.style.width = `${expPct.toFixed(1)}%`;
     this.expTextEl.textContent = isMax ? '最大熟練到達' : `学習データ ${control.exp} / ${nextExp}`;
 
     this.statsGridEl.innerHTML = `
       <div class="stat-item"><span>反動補正率</span><strong>${Math.round(stats.recoilMitigation * 100)}%</strong></div>
-      <div class="stat-item"><span>姿勢復帰速度</span><strong>+${stats.stabilityRecoveryRate.toFixed(1)}%/s</strong></div>
-      <div class="stat-item"><span>1射姿勢負荷</span><strong>${stats.recoilImpactEstimate === 0 ? '無反動' : `-${stats.recoilImpactEstimate.toFixed(1)}%`}</strong></div>
-      <div class="stat-item"><span>偏差射撃精度</span><strong>${Math.round((0.35 + stats.controlSkillFactor * 0.6) * 100)}%</strong></div>
+      <div class="stat-item"><span>姿勢復帰</span><strong>+${stats.stabilityRecoveryRate.toFixed(1)}%/s</strong></div>
+      <div class="stat-item"><span>偏差予測精度</span><strong>${leadPct}%</strong></div>
+      <div class="stat-item"><span>OD蓄積倍率</span><strong>×${stats.overdriveChargeMult.toFixed(2)}</strong></div>
     `;
 
     this.levelUpBtn.disabled = !canLevelUp;
     if (isMax) {
-      this.levelUpBtn.textContent = '熟練度MAX';
+      this.levelUpBtn.textContent = '熟練度 MAX';
     } else if (hasExp) {
-      this.levelUpBtn.textContent = `Lv.${control.level + 1} へレベルアップ (EXP消費)`;
+      this.levelUpBtn.textContent = `Lv.${control.level + 1} へ強化 (EXP消費)`;
     } else if (hasRt) {
       this.levelUpBtn.textContent = `Lv.${control.level + 1} へ即強化 (-${nextTokens} RT)`;
     } else {
-      this.levelUpBtn.textContent = `EXPあと${nextExp - control.exp} (下の試射訓練で獲得可)`;
+      this.levelUpBtn.textContent = `EXPあと${nextExp - control.exp} (試射訓練で獲得)`;
     }
 
     const canCalibrate = !isMax;
     this.calibrateBtn.disabled = !canCalibrate;
     if (isMax) {
-      this.calibrateBtn.textContent = '熟練度MAX';
+      this.calibrateBtn.textContent = '熟練度 MAX';
     } else if (researchTokens >= CALIBRATION_TOKEN_COST) {
       this.calibrateBtn.textContent = `集中訓練 (-${CALIBRATION_TOKEN_COST} RT / +${CALIBRATION_EXP_GAIN} EXP)`;
     } else {

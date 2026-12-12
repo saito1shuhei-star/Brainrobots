@@ -6,39 +6,97 @@ export type FrameId =
   | 'gyro_frame'
   | 'orbital_ti';
 
-export type PropulsionId =
-  | 'ducted_quad'
-  | 'impeller_rcs'
-  | 'micro_turbine'
-  | 'vector_nozzle'
-  | 'pulse_det'
-  | 'ion_grid';
+export type MotorId =
+  | 'bldc_outrunner'
+  | 'high_kv_race'
+  | 'axial_flux'
+  | 'halbach_servo'
+  | 'micro_turboshaft'
+  | 'pde_combustor'
+  | 'hall_ion_core';
+
+export type PropulsorId =
+  | 'ducted_quad_fan'
+  | 'triblade_carbon'
+  | 'coaxial_contra'
+  | 'impeller_rcs_pack'
+  | 'vector_nozzle_3d'
+  | 'ion_grid_emitter';
 
 export type WeaponId =
   | 'autocannon_20'
   | 'burst_127'
-  | 'coilgun_35'
   | 'flechette_pod'
+  | 'gau19_rotary'
+  | 'airburst_30'
+  | 'apkws_rocket'
+  | 'fpv_bomblet'
+  | 'coilgun_35'
+  | 'mam_l_glide'
+  | 'lancet_loiter'
+  | 'ba7_tandem'
+  | 'brimstone_salvo'
+  | 'micro_missile'
+  | 'spike_nlos'
   | 'pulse_laser'
-  | 'micro_missile';
+  | 'ew_hpm_emitter';
 
-export type ThermalId =
-  | 'solid_state'
-  | 'cap_liquid'
-  | 'pcm_fin'
-  | 'fuel_cell'
-  | 'phase_radiator'
-  | 'flywheel_sc';
+export type SensorId =
+  | 'eoir_std'
+  | 'flir_wide'
+  | 'aesa_radar'
+  | 'laser_designator'
+  | 'neural_fcs';
 
-export type PartCategory = 'frame' | 'propulsion' | 'weapon' | 'thermal';
+export type AvionicsId =
+  | 'mems_fcu'
+  | 'dual_imu_esc'
+  | 'ring_laser_gyro'
+  | 'cmg_stabilizer'
+  | 'neural_fbw';
+
+export type BatteryId =
+  | 'solid_state_cell'
+  | 'high_c_lipo'
+  | 'supercap_burst'
+  | 'fuel_cell_hb'
+  | 'flywheel_sc_pwr';
+
+export type CoolingId =
+  | 'al_heatsink'
+  | 'cu_vapor_chamber'
+  | 'micro_liquid_loop'
+  | 'pcm_thermal_sink'
+  | 'phase_radiator_wing';
+
+export type PartCategory =
+  | 'frame'
+  | 'motor'
+  | 'propulsor'
+  | 'weapon'
+  | 'sensor'
+  | 'avionics'
+  | 'battery'
+  | 'cooling';
+
 export type FrameShape = 'hex' | 'oct' | 'diamond' | 'wedge' | 'ring' | 'truss';
-export type WeaponKind = 'ballistic' | 'laser' | 'missile';
+
+export type WeaponKind =
+  | 'ballistic'
+  | 'explosive'
+  | 'rocket'
+  | 'missile'
+  | 'loitering'
+  | 'laser'
+  | 'emp';
+
 export type ArenaEnvironment = 'indoor' | 'orbital';
 
 export interface FramePart {
   id: FrameId;
   name: string;
   shortName: string;
+  originTag?: string;
   description: string;
   unlockCost: number;
   mass: number;
@@ -52,18 +110,37 @@ export interface FramePart {
   shape: FrameShape;
 }
 
-export interface PropulsionPart {
-  id: PropulsionId;
+export interface MotorPart {
+  id: MotorId;
   name: string;
   shortName: string;
+  originTag?: string;
   description: string;
   unlockCost: number;
   mass: number;
-  thrust: number;
-  torque: number;
+  baseThrust: number;
+  baseTorque: number;
   powerDrawMove: number;
   heatMove: number;
   powerAuxRegen: number;
+  stabilityBonus: number;
+  moveStabilityPenalty?: number;
+  plumeColor: number;
+  accentHex: number;
+}
+
+export interface PropulsorPart {
+  id: PropulsorId;
+  name: string;
+  shortName: string;
+  originTag?: string;
+  description: string;
+  unlockCost: number;
+  mass: number;
+  thrustMult: number;
+  torqueMult: number;
+  powerDrawMult: number;
+  heatMult: number;
   rcsStabilityBonus: number;
   moveStabilityPenalty?: number;
 }
@@ -72,6 +149,7 @@ export interface WeaponPart {
   id: WeaponId;
   name: string;
   shortName: string;
+  originTag: string;
   description: string;
   unlockCost: number;
   kind: WeaponKind;
@@ -88,36 +166,94 @@ export interface WeaponPart {
   optimalRange: number;
   maxRange: number;
   homingTurnRate?: number;
+  splashRadius?: number;
+  armorPierce?: number;
+  empStabilityDrain?: number;
+  empPowerDrain?: number;
+  empHeatSpike?: number;
   color: string;
 }
 
-export interface ThermalPart {
-  id: ThermalId;
+export interface SensorPart {
+  id: SensorId;
   name: string;
   shortName: string;
+  originTag?: string;
+  description: string;
+  unlockCost: number;
+  mass: number;
+  powerDrawPassive: number;
+  leadAccuracyBonus: number;
+  spreadReduction: number;
+  aimAssistConeBonus: number;
+  stealthCounter: number;
+  homingBonus: number;
+  radarDetail: number;
+}
+
+export interface AvionicsPart {
+  id: AvionicsId;
+  name: string;
+  shortName: string;
+  originTag?: string;
+  description: string;
+  unlockCost: number;
+  mass: number;
+  powerDrawPassive: number;
+  recoilMitigationBonus: number;
+  dampingBonus: number;
+  stabilityRecoveryBonus: number;
+  turnResponseBonus: number;
+  overdriveChargeMult: number;
+}
+
+export interface BatteryPart {
+  id: BatteryId;
+  name: string;
+  shortName: string;
+  originTag?: string;
   description: string;
   unlockCost: number;
   mass: number;
   maxPower: number;
   powerRegen: number;
+  boostEfficiency: number;
+  stabilityBonus?: number;
+}
+
+export interface CoolingPart {
+  id: CoolingId;
+  name: string;
+  shortName: string;
+  originTag?: string;
+  description: string;
+  unlockCost: number;
+  mass: number;
   heatCapacity: number;
   coolingRate: number;
   overheatRecoveryRatio: number;
-  stabilityBonus?: number;
 }
 
 export interface Loadout {
   frameId: FrameId;
-  propulsionId: PropulsionId;
+  motorId: MotorId;
+  propulsorId: PropulsorId;
   weaponId: WeaponId;
-  thermalId: ThermalId;
+  sensorId: SensorId;
+  avionicsId: AvionicsId;
+  batteryId: BatteryId;
+  coolingId: CoolingId;
 }
 
 export interface UnlockedParts {
   frames: FrameId[];
-  propulsions: PropulsionId[];
+  motors: MotorId[];
+  propulsors: PropulsorId[];
   weapons: WeaponId[];
-  thermals: ThermalId[];
+  sensors: SensorId[];
+  avionics: AvionicsId[];
+  batteries: BatteryId[];
+  coolings: CoolingId[];
 }
 
 export interface ControlProfile {
@@ -134,6 +270,7 @@ export interface ComputedStats {
   inertia: number;
   maxHp: number;
   armorMitigation: number;
+  effectiveThrust: number;
   thrustAccel: number;
   turnAccel: number;
   maxSpeed: number;
@@ -152,6 +289,13 @@ export interface ComputedStats {
   overheatRecoveryRatio: number;
   evasionSpreadPenalty: number;
   moveStabilityPenalty: number;
+  leadAccuracyBonus: number;
+  spreadReduction: number;
+  aimAssistConeBonus: number;
+  stealthCounter: number;
+  homingBonus: number;
+  overdriveChargeMult: number;
+  boostEfficiency: number;
   frameRadius: number;
   frameShape: FrameShape;
 }
@@ -244,8 +388,14 @@ export interface Projectile {
   ownerId: string;
   team: Team;
   kind: WeaponKind;
+  weaponId: WeaponId;
   targetId?: string | null;
   homingTurnRate?: number;
+  splashRadius?: number;
+  armorPierce?: number;
+  empStabilityDrain?: number;
+  empPowerDrain?: number;
+  empHeatSpike?: number;
   x: number;
   y: number;
   prevX: number;

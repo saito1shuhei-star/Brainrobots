@@ -336,11 +336,15 @@ export function getEffectiveSpreadRad(
   drone: DroneEntity,
   targetEvasionPenalty = 0,
 ): number {
-  const baseRad = (drone.weapon.baseSpreadDeg * Math.PI) / 180;
+  const baseRad =
+    ((drone.weapon.baseSpreadDeg * Math.PI) / 180) *
+    (1 - clamp(drone.stats.spreadReduction, 0, 0.5));
   const instability = clamp(1 - drone.stability / 100, 0, 1);
   const instabilitySpread = Math.pow(instability, 1.35) * 0.3;
   const angularRateSpread = Math.min(0.18, Math.abs(drone.omega) * 0.065);
-  return baseRad + instabilitySpread + angularRateSpread + targetEvasionPenalty;
+  const mitigatedEvasion =
+    targetEvasionPenalty * (1 - clamp(drone.stats.stealthCounter, 0, 0.92));
+  return baseRad + instabilitySpread + angularRateSpread + mitigatedEvasion;
 }
 
 function addCallout(
@@ -443,7 +447,11 @@ export function computeLeadPoint(
   target: DroneEntity,
 ): { x: number; y: number } {
   const dist = Math.hypot(target.x - shooter.x, target.y - shooter.y);
-  const leadFactor = 0.45 + shooter.stats.controlSkillFactor * 0.52;
+  const leadFactor = clamp(
+    0.45 + shooter.stats.controlSkillFactor * 0.48 + shooter.stats.leadAccuracyBonus,
+    0.35,
+    1.0,
+  );
   const timeToHit = dist / Math.max(200, shooter.weapon.projectileSpeed);
   return {
     x: clamp(target.x + target.vx * timeToHit * leadFactor, 24, ARENA_WIDTH - 24),
@@ -663,13 +671,33 @@ function fireWeapon(
     const sx = drone.x + dirX * muzzleDist;
     const sy = drone.y + dirY * muzzleDist;
 
+    const homingRate = (weapon.homingTurnRate ?? 0) * (1 + stats.homingBonus);
+    const projRadius =
+      weapon.kind === 'emp'
+        ? 6.4
+        : weapon.kind === 'explosive' || weapon.kind === 'loitering'
+          ? 4.0
+          : weapon.id === 'coilgun_35'
+            ? 3.8
+            : weapon.kind === 'missile' || weapon.kind === 'rocket'
+              ? 3.4
+              : weapon.kind === 'laser'
+                ? 2.8
+                : 2.5;
+
     state.projectiles.push({
       id: `proj_${state.nextEntitySeq++}`,
       ownerId: drone.id,
       team: drone.team,
       kind: weapon.kind,
+      weaponId: weapon.id,
       targetId: target ? target.id : null,
-      homingTurnRate: weapon.homingTurnRate ?? 0,
+      homingTurnRate: homingRate,
+      splashRadius: weapon.splashRadius ?? 0,
+      armorPierce: weapon.armorPierce ?? 0,
+      empStabilityDrain: weapon.empStabilityDrain ?? 0,
+      empPowerDrain: weapon.empPowerDrain ?? 0,
+      empHeatSpike: weapon.empHeatSpike ?? 0,
       x: sx,
       y: sy,
       prevX: sx,
@@ -678,14 +706,7 @@ function fireWeapon(
       vy: dirY * weapon.projectileSpeed,
       damage: shotDamage,
       knockback: (weapon.recoilImpulse * 0.35) / weapon.pellets,
-      radius:
-        weapon.id === 'coilgun_35'
-          ? 3.8
-          : weapon.kind === 'missile'
-            ? 3.4
-            : weapon.kind === 'laser'
-              ? 2.8
-              : 2.5,
+      radius: projRadius,
       life: 0,
       maxLife: weapon.maxRange / weapon.projectileSpeed,
       color: isTacticalOd ? '#38bdf8' : weapon.color,
@@ -874,8 +895,9 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
         const lead = computeLeadPoint(drone, target);
         const leadAngle = Math.atan2(lead.y - drone.y, lead.x - drone.x);
         const diff = wrapAngle(leadAngle - drone.desiredAngle);
-        if (Math.abs(diff) < 0.24) {
-          drone.desiredAngle = wrapAngle(drone.desiredAngle + diff * Math.min(1, 3.6 * dt));
+        const assistCone = 0.24 + stats.aimAssistConeBonus;
+        if (Math.abs(diff) < assistCone) {
+          drone.desiredAngle = wrapAngle(drone.desiredAngle + diff * Math.min(1, 3.8 * dt));
         }
       }
     }
@@ -1052,7 +1074,9 @@ function updateDrone(state: BattleState, drone: DroneEntity, dt: number): void {
     100,
   );
 
-  const boostExtraPower = isPlayerBoosting ? (isTacticalOd ? 6.5 : 13.5) : 0;
+  const boostExtraPower = isPlayerBoosting
+    ? (isTacticalOd ? 6.5 : 13.5) / Math.max(0.75, stats.boostEfficiency)
+    : 0;
   const movePowerCost =
     stats.powerDrawMove * thrustInput * (mode === 'cooling' ? 0.5 : 1.0) + boostExtraPower;
   const regenScale = (mode === 'cooling' ? 1.65 : 1.0) * (isTacticalOd ? 1.45 : 1.0);
@@ -1136,12 +1160,152 @@ function findHomingTarget(state: BattleState, proj: BattleState['projectiles'][n
   return best;
 }
 
+function applyDamageToDrone(
+  state: BattleState,
+  proj: BattleState['projectiles'][number],
+  hitDrone: DroneEntity,
+  damageScale: number,
+  isDirectHit: boolean,
+): void {
+  const shooter = state.drones.find((d) => d.id === proj.ownerId);
+  if (shooter && isDirectHit) shooter.shotsHit += 1;
+
+  const pierce = clamp(proj.armorPierce ?? 0, 0, 0.9);
+  const effectiveArmor = hitDrone.stats.armorMitigation * (1 - pierce);
+  const mitigatedDamage = proj.damage * damageScale * (1 - effectiveArmor);
+  hitDrone.hp = Math.max(0, hitDrone.hp - mitigatedDamage);
+  hitDrone.hitFlash = isDirectHit ? 0.12 : 0.08;
+
+  const pSpeed = Math.max(1, Math.hypot(proj.vx, proj.vy));
+  const pnx = proj.vx / pSpeed;
+  const pny = proj.vy / pSpeed;
+  const impulse = (proj.knockback * damageScale) / hitDrone.stats.totalMass;
+  hitDrone.vx += pnx * impulse;
+  hitDrone.vy += pny * impulse;
+
+  const hitStabDrop =
+    proj.damage * damageScale * 0.16 * (1 - hitDrone.stats.recoilMitigation * 0.45);
+  const empStab = (proj.empStabilityDrain ?? 0) * damageScale;
+  hitDrone.stability = clamp(hitDrone.stability - hitStabDrop - empStab, 0, 100);
+  hitDrone.omega +=
+    (Math.random() - 0.5) * 2.2 * damageScale * (1 - hitDrone.stats.controlSkillFactor * 0.5);
+
+  if (proj.empPowerDrain && proj.empPowerDrain > 0) {
+    hitDrone.power = clamp(hitDrone.power - proj.empPowerDrain * damageScale, 0, hitDrone.stats.maxPower);
+  }
+  if (proj.empHeatSpike && proj.empHeatSpike > 0) {
+    hitDrone.heat = clamp(
+      hitDrone.heat + proj.empHeatSpike * damageScale,
+      0,
+      hitDrone.stats.heatCapacity * 1.15,
+    );
+    if (isDirectHit) {
+      addCallout(state, hitDrone.x, hitDrone.y - 30, 'EMP妨害', '#c084fc');
+    }
+  }
+
+  const hfx = Math.cos(hitDrone.angle);
+  const hfy = Math.sin(hitDrone.angle);
+  const hrx = -hfy;
+  const hry = hfx;
+  const impactMag = clamp(
+    proj.damage * damageScale * 0.055 * (1 - hitDrone.stats.recoilMitigation * 0.4),
+    0.25,
+    3.2,
+  );
+  hitDrone.pitchVel += -(pnx * hfx + pny * hfy) * impactMag;
+  hitDrone.rollVel += (pnx * hrx + pny * hry) * impactMag * 1.15;
+
+  if (proj.team === 'player') {
+    const playerRef = state.drones.find((d) => d.team === 'player');
+    const odMult = playerRef?.stats.overdriveChargeMult ?? 1;
+    const isKill = hitDrone.hp <= 0;
+    state.hitMarkerTimer = isKill ? 0.3 : 0.2;
+    state.hitMarkerKill = isKill;
+    const dmgInt = Math.max(1, Math.round(mitigatedDamage));
+    addCallout(
+      state,
+      hitDrone.x + (Math.random() - 0.5) * 14,
+      hitDrone.y - 16,
+      `-${dmgInt}`,
+      proj.kind === 'emp'
+        ? '#d8b4fe'
+        : state.overdriveActiveTimer > 0
+          ? '#67e8f9'
+          : '#fde68a',
+    );
+    if (state.overdriveActiveTimer <= 0) {
+      state.overdriveGauge = clamp(
+        state.overdriveGauge + clamp(mitigatedDamage * 0.24, 1.5, 9) * odMult,
+        0,
+        100,
+      );
+    }
+    pushAudioEvent(state, {
+      type: 'hit_enemy',
+      damage: mitigatedDamage,
+      critical: isKill || mitigatedDamage >= 38,
+    });
+  } else if (hitDrone.team === 'player') {
+    state.playerDamageFlash = Math.min(0.45, 0.22 + mitigatedDamage * 0.0045);
+    if (state.overdriveActiveTimer <= 0) {
+      state.overdriveGauge = clamp(
+        state.overdriveGauge + 3.0 * hitDrone.stats.overdriveChargeMult,
+        0,
+        100,
+      );
+    }
+    pushAudioEvent(state, { type: 'hit_player', damage: mitigatedDamage });
+  }
+
+  if (hitDrone.hp <= 0) {
+    hitDrone.alive = false;
+    spawnParticles(state, hitDrone.x, hitDrone.y, 1, '#f59e0b', 'ring', 0, 0.46);
+    spawnParticles(state, hitDrone.x, hitDrone.y, 1, '#38bdf8', 'ring', 0, 0.32);
+    spawnParticles(state, hitDrone.x, hitDrone.y, 14, '#cbd5e1', 'debris', 165, 0.72);
+    spawnParticles(state, hitDrone.x, hitDrone.y, 18, '#f59e0b', 'spark', 155, 0.52);
+    spawnParticles(state, hitDrone.x, hitDrone.y, 10, '#64748b', 'smoke', 72, 0.75);
+    addCallout(state, hitDrone.x, hitDrone.y - 24, `${hitDrone.callsign} 撃破`, '#34d399');
+    pushAudioEvent(state, { type: 'kill', isPlayer: hitDrone.team === 'player' });
+    if (hitDrone.team === 'enemy') {
+      state.slowMoTimer = 0.26;
+      if (state.overdriveActiveTimer <= 0) {
+        const playerRef = state.drones.find((d) => d.team === 'player');
+        const odMult = playerRef?.stats.overdriveChargeMult ?? 1;
+        state.overdriveGauge = clamp(state.overdriveGauge + 12 * odMult, 0, 100);
+      }
+    }
+  }
+}
+
+function triggerSplashExplosion(
+  state: BattleState,
+  proj: BattleState['projectiles'][number],
+  excludeDroneId: string | null,
+): void {
+  const splashR = proj.splashRadius ?? 0;
+  if (splashR <= 0) return;
+
+  spawnParticles(state, proj.x, proj.y, 1, proj.color, 'ring', 0, 0.34);
+  spawnParticles(state, proj.x, proj.y, 8, proj.color, 'spark', 120, 0.28);
+
+  for (const drone of state.drones) {
+    if (!drone.alive || drone.team === proj.team || drone.id === excludeDroneId) continue;
+    const dist = Math.hypot(drone.x - proj.x, drone.y - proj.y);
+    const effectiveR = splashR + drone.stats.frameRadius;
+    if (dist <= effectiveR) {
+      const falloff = clamp(1 - (dist / effectiveR) * 0.62, 0.36, 0.85);
+      applyDamageToDrone(state, proj, drone, falloff, false);
+    }
+  }
+}
+
 function updateProjectiles(state: BattleState, dt: number): void {
   const remaining: typeof state.projectiles = [];
 
   for (const proj of state.projectiles) {
-    // 追尾ミサイルの旋回誘導
-    if (proj.kind === 'missile' && proj.homingTurnRate && proj.homingTurnRate > 0) {
+    // 誘導弾・ロケット・徘徊子機・滑空弾の旋回誘導
+    if (proj.homingTurnRate && proj.homingTurnRate > 0) {
       const target = findHomingTarget(state, proj);
       if (target) {
         const curAngle = Math.atan2(proj.vy, proj.vx);
@@ -1153,8 +1317,14 @@ function updateProjectiles(state: BattleState, dt: number): void {
         proj.vx = Math.cos(nextAngle) * spd;
         proj.vy = Math.sin(nextAngle) * spd;
       }
-      if (Math.random() < 0.45) {
-        spawnParticles(state, proj.x, proj.y, 1, '#94a3b8', 'smoke', 16, 0.25);
+      if (proj.kind === 'missile' || proj.kind === 'rocket') {
+        if (Math.random() < 0.45) {
+          spawnParticles(state, proj.x, proj.y, 1, '#94a3b8', 'smoke', 16, 0.25);
+        }
+      } else if (proj.kind === 'loitering') {
+        if (Math.random() < 0.32) {
+          spawnParticles(state, proj.x, proj.y, 1, proj.color, 'trail', 12, 0.22);
+        }
       }
     }
 
@@ -1171,6 +1341,9 @@ function updateProjectiles(state: BattleState, dt: number): void {
       proj.y < 0 ||
       proj.y > ARENA_HEIGHT
     ) {
+      if (proj.life >= proj.maxLife && proj.kind === 'explosive' && (proj.splashRadius ?? 0) > 0) {
+        triggerSplashExplosion(state, proj, null);
+      }
       continue;
     }
 
@@ -1179,6 +1352,9 @@ function updateProjectiles(state: BattleState, dt: number): void {
       if (segmentIntersectsRect(proj.prevX, proj.prevY, proj.x, proj.y, cover)) {
         hitCover = true;
         spawnParticles(state, proj.x, proj.y, 4, '#94a3b8', 'spark', 75, 0.18);
+        if ((proj.splashRadius ?? 0) > 0) {
+          triggerSplashExplosion(state, proj, null);
+        }
         break;
       }
     }
@@ -1197,83 +1373,28 @@ function updateProjectiles(state: BattleState, dt: number): void {
       }
     }
 
-    if (hitDrone) {
-      const shooter = state.drones.find((d) => d.id === proj.ownerId);
-      if (shooter) shooter.shotsHit += 1;
-
-      const mitigatedDamage = proj.damage * (1 - hitDrone.stats.armorMitigation);
-      hitDrone.hp = Math.max(0, hitDrone.hp - mitigatedDamage);
-      hitDrone.hitFlash = 0.12;
-
-      const pSpeed = Math.max(1, Math.hypot(proj.vx, proj.vy));
-      const pnx = proj.vx / pSpeed;
-      const pny = proj.vy / pSpeed;
-      const impulse = proj.knockback / hitDrone.stats.totalMass;
-      hitDrone.vx += pnx * impulse;
-      hitDrone.vy += pny * impulse;
-
-      const hitStabDrop =
-        proj.damage * 0.16 * (1 - hitDrone.stats.recoilMitigation * 0.45);
-      hitDrone.stability = clamp(hitDrone.stability - hitStabDrop, 0, 100);
-      hitDrone.omega += (Math.random() - 0.5) * 2.2 * (1 - hitDrone.stats.controlSkillFactor * 0.5);
-
-      const hfx = Math.cos(hitDrone.angle);
-      const hfy = Math.sin(hitDrone.angle);
-      const hrx = -hfy;
-      const hry = hfx;
-      const impactMag = clamp((proj.damage * 0.055) * (1 - hitDrone.stats.recoilMitigation * 0.4), 0.3, 3.2);
-      hitDrone.pitchVel += -(pnx * hfx + pny * hfy) * impactMag;
-      hitDrone.rollVel += (pnx * hrx + pny * hry) * impactMag * 1.15;
-
-      spawnParticles(state, proj.x, proj.y, 7, proj.color, 'spark', 115, 0.22);
-
-      if (proj.team === 'player') {
-        const isKill = hitDrone.hp <= 0;
-        state.hitMarkerTimer = isKill ? 0.3 : 0.2;
-        state.hitMarkerKill = isKill;
-        const dmgInt = Math.max(1, Math.round(mitigatedDamage));
-        addCallout(
-          state,
-          hitDrone.x + (Math.random() - 0.5) * 14,
-          hitDrone.y - 16,
-          `-${dmgInt}`,
-          state.overdriveActiveTimer > 0 ? '#67e8f9' : '#fde68a',
-        );
-        if (state.overdriveActiveTimer <= 0) {
-          state.overdriveGauge = clamp(
-            state.overdriveGauge + clamp(mitigatedDamage * 0.24, 1.5, 9),
-            0,
-            100,
-          );
+    // 30mm空中炸裂砲の近接信管チェック
+    if (!hitDrone && proj.weaponId === 'airburst_30' && (proj.splashRadius ?? 0) > 0) {
+      const proxR = (proj.splashRadius ?? 58) * 0.44;
+      for (const drone of state.drones) {
+        if (!drone.alive || drone.team === proj.team) continue;
+        if (Math.hypot(drone.x - proj.x, drone.y - proj.y) <= proxR + drone.stats.frameRadius) {
+          triggerSplashExplosion(state, proj, null);
+          hitCover = true;
+          break;
         }
-        pushAudioEvent(state, {
-          type: 'hit_enemy',
-          damage: mitigatedDamage,
-          critical: isKill || mitigatedDamage >= 38,
-        });
-      } else if (hitDrone.team === 'player') {
-        state.playerDamageFlash = Math.min(0.45, 0.22 + mitigatedDamage * 0.0045);
-        if (state.overdriveActiveTimer <= 0) {
-          state.overdriveGauge = clamp(state.overdriveGauge + 3.0, 0, 100);
-        }
-        pushAudioEvent(state, { type: 'hit_player', damage: mitigatedDamage });
       }
+      if (hitCover) continue;
+    }
 
-      if (hitDrone.hp <= 0) {
-        hitDrone.alive = false;
-        spawnParticles(state, hitDrone.x, hitDrone.y, 1, '#f59e0b', 'ring', 0, 0.46);
-        spawnParticles(state, hitDrone.x, hitDrone.y, 1, '#38bdf8', 'ring', 0, 0.32);
-        spawnParticles(state, hitDrone.x, hitDrone.y, 14, '#cbd5e1', 'debris', 165, 0.72);
-        spawnParticles(state, hitDrone.x, hitDrone.y, 18, '#f59e0b', 'spark', 155, 0.52);
-        spawnParticles(state, hitDrone.x, hitDrone.y, 10, '#64748b', 'smoke', 72, 0.75);
-        addCallout(state, hitDrone.x, hitDrone.y - 24, `${hitDrone.callsign} 撃破`, '#34d399');
-        pushAudioEvent(state, { type: 'kill', isPlayer: hitDrone.team === 'player' });
-        if (hitDrone.team === 'enemy') {
-          state.slowMoTimer = 0.26;
-          if (state.overdriveActiveTimer <= 0) {
-            state.overdriveGauge = clamp(state.overdriveGauge + 12, 0, 100);
-          }
-        }
+    if (hitDrone) {
+      spawnParticles(state, proj.x, proj.y, 7, proj.color, 'spark', 115, 0.22);
+      if (proj.kind === 'emp') {
+        spawnParticles(state, proj.x, proj.y, 1, '#c084fc', 'ring', 0, 0.3);
+      }
+      applyDamageToDrone(state, proj, hitDrone, 1.0, true);
+      if ((proj.splashRadius ?? 0) > 0) {
+        triggerSplashExplosion(state, proj, hitDrone.id);
       }
       continue;
     }
@@ -1505,13 +1626,14 @@ export function stepBattle(state: BattleState, dt: number): void {
     state.overdriveActiveTimer = Math.max(0, state.overdriveActiveTimer - simDt);
   } else {
     const playerRef = state.drones.find((d) => d.team === 'player' && d.alive);
+    const odMult = playerRef?.stats.overdriveChargeMult ?? 1;
     const boostBonus = playerRef && playerRef.boostIntensity > 0.5 ? 4.2 : 0;
     const speedBonus =
       playerRef && Math.hypot(playerRef.vx, playerRef.vy) > playerRef.stats.maxSpeed * 0.55
         ? 1.8
         : 0;
     state.overdriveGauge = clamp(
-      state.overdriveGauge + (3.6 + speedBonus + boostBonus) * simDt,
+      state.overdriveGauge + (3.6 + speedBonus + boostBonus) * odMult * simDt,
       0,
       100,
     );

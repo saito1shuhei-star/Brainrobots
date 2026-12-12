@@ -1,4 +1,13 @@
-import { FRAMES, PROPULSIONS, THERMALS, WEAPONS } from '../data/parts';
+import {
+  AVIONICS,
+  BATTERIES,
+  COOLINGS,
+  FRAMES,
+  MOTORS,
+  PROPULSORS,
+  SENSORS,
+  WEAPONS,
+} from '../data/parts';
 import type { ComputedStats, ControlProfile, Loadout } from './types';
 
 export const MAX_CONTROL_LEVEL = 10;
@@ -23,55 +32,90 @@ export function getTokensForNextLevel(level: number): number {
 
 export function computeStats(loadout: Loadout, control: ControlProfile): ComputedStats {
   const frame = FRAMES[loadout.frameId];
-  const propulsion = PROPULSIONS[loadout.propulsionId];
+  const motor = MOTORS[loadout.motorId];
+  const propulsor = PROPULSORS[loadout.propulsorId];
   const weapon = WEAPONS[loadout.weaponId];
-  const thermal = THERMALS[loadout.thermalId];
+  const sensor = SENSORS[loadout.sensorId];
+  const avionics = AVIONICS[loadout.avionicsId];
+  const battery = BATTERIES[loadout.batteryId];
+  const cooling = COOLINGS[loadout.coolingId];
 
-  const totalMass = frame.mass + propulsion.mass + weapon.mass + thermal.mass;
+  const totalMass =
+    frame.mass +
+    motor.mass +
+    propulsor.mass +
+    weapon.mass +
+    sensor.mass +
+    avionics.mass +
+    battery.mass +
+    cooling.mass;
   const inertia = frame.inertiaBase + (totalMass - frame.mass) * 0.22;
 
   const level = clamp(Math.round(control.level), 1, MAX_CONTROL_LEVEL);
   const tuningNorm = clamp(control.tuning, 0, 100) / 100; // 0: 安定, 1: 機動
   const skillNorm = (level - 1) / (MAX_CONTROL_LEVEL - 1); // 0..1
 
-  // 安定↔機動トレードオフ
+  // 安定↔機動トレードオフ + FC/ジャイロ減衰補正
   const agilityFactor = 0.82 + tuningNorm * 0.46;
-  const dampingFactor = 1.24 - tuningNorm * 0.44 + skillNorm * 0.22;
+  const dampingFactor =
+    1.24 - tuningNorm * 0.44 + skillNorm * 0.22 + avionics.dampingBonus;
 
-  // 反動フィードフォワード補正率: Lv.1=10% → Lv.10=68% + フレーム/RCS/フライホイールボーナス
-  const baseMitigation = 0.1 + skillNorm * 0.58;
-  const thermalStability = thermal.stabilityBonus ?? 0;
+  // 反動フィードフォワード補正率: Lv + フレーム + モーター + 推進器RCS + FC/ジャイロ + 電源フライホイール
+  const baseMitigation = 0.1 + skillNorm * 0.54;
+  const batteryStability = battery.stabilityBonus ?? 0;
   const recoilMitigation = clamp(
     baseMitigation +
-      frame.stabilityBonus * 0.65 +
-      propulsion.rcsStabilityBonus * 0.55 +
-      thermalStability * 0.55,
+      frame.stabilityBonus * 0.62 +
+      motor.stabilityBonus * 0.48 +
+      propulsor.rcsStabilityBonus * 0.52 +
+      avionics.recoilMitigationBonus +
+      batteryStability * 0.55,
     0.05,
-    0.88,
+    0.9,
   );
 
   // 姿勢安定度の自然復帰速度 (%/sec)
   const stabilityRecoveryRate =
     (11.5 +
       skillNorm * 17.5 +
-      propulsion.rcsStabilityBonus * 34 +
-      thermalStability * 28) *
+      motor.stabilityBonus * 22 +
+      propulsor.rcsStabilityBonus * 32 +
+      avionics.stabilityRecoveryBonus +
+      batteryStability * 26) *
     (1.16 - tuningNorm * 0.32);
 
-  // 広大2D/3Dアリーナ (1400x1400) 向け推進・旋回スケール
-  const thrustAccel = (propulsion.thrust / totalMass) * 2.45 * agilityFactor;
-  const turnAccel = (propulsion.torque / inertia) * 3.1 * (0.88 + tuningNorm * 0.36);
-  const maxSpeed = clamp(thrustAccel / 1.48, 125, 335);
+  // モーター × プロペラ/ノズル シナジー計算
+  const effectiveThrust = motor.baseThrust * propulsor.thrustMult;
+  const effectiveTorque =
+    motor.baseTorque * propulsor.torqueMult * (1 + avionics.turnResponseBonus);
 
-  const powerRegen = thermal.powerRegen + propulsion.powerAuxRegen;
-  const coolingRate = thermal.coolingRate + (frame.coolingBonus ?? 0);
+  // 広大2D/3Dアリーナ (1400x1400) 向け推進・旋回スケール
+  const thrustAccel = (effectiveThrust / totalMass) * 2.45 * agilityFactor;
+  const turnAccel = (effectiveTorque / inertia) * 3.1 * (0.88 + tuningNorm * 0.36);
+  const maxSpeed = clamp(thrustAccel / 1.48, 125, 360);
+
+  const passiveElecDraw = sensor.powerDrawPassive + avionics.powerDrawPassive;
+  const powerRegen = Math.max(
+    4.5,
+    battery.powerRegen + motor.powerAuxRegen - passiveElecDraw,
+  );
+  const coolingRate = cooling.coolingRate + (frame.coolingBonus ?? 0);
+
+  const powerDrawMove = motor.powerDrawMove * propulsor.powerDrawMult;
+  const heatMove = motor.heatMove * propulsor.heatMult;
+  const moveStabilityPenalty =
+    (motor.moveStabilityPenalty ?? 0) + (propulsor.moveStabilityPenalty ?? 0);
+
   const tuningRecoilMult = 0.78 + tuningNorm * 0.48;
   const recoilImpactEstimate =
     weapon.recoilTorque === 0
       ? 0
       : clamp(
-          (weapon.recoilTorque / inertia) * 1.15 * (1 - recoilMitigation) * tuningRecoilMult,
-          1.2,
+          (weapon.recoilTorque / inertia) *
+            1.15 *
+            (1 - recoilMitigation) *
+            tuningRecoilMult,
+          1.0,
           48,
         );
 
@@ -80,12 +124,13 @@ export function computeStats(loadout: Loadout, control: ControlProfile): Compute
     inertia,
     maxHp: frame.maxHp,
     armorMitigation: frame.armorMitigation,
+    effectiveThrust,
     thrustAccel,
     turnAccel,
     maxSpeed,
-    maxPower: thermal.maxPower,
+    maxPower: battery.maxPower,
     powerRegen,
-    heatCapacity: thermal.heatCapacity,
+    heatCapacity: cooling.heatCapacity,
     coolingRate,
     controlSkillFactor: skillNorm,
     recoilMitigation,
@@ -93,11 +138,18 @@ export function computeStats(loadout: Loadout, control: ControlProfile): Compute
     agilityFactor,
     stabilityRecoveryRate,
     recoilImpactEstimate,
-    powerDrawMove: propulsion.powerDrawMove,
-    heatMove: propulsion.heatMove,
-    overheatRecoveryRatio: thermal.overheatRecoveryRatio,
+    powerDrawMove,
+    heatMove,
+    overheatRecoveryRatio: cooling.overheatRecoveryRatio,
     evasionSpreadPenalty: frame.evasionSpreadPenalty ?? 0,
-    moveStabilityPenalty: propulsion.moveStabilityPenalty ?? 0,
+    moveStabilityPenalty,
+    leadAccuracyBonus: sensor.leadAccuracyBonus,
+    spreadReduction: sensor.spreadReduction,
+    aimAssistConeBonus: sensor.aimAssistConeBonus,
+    stealthCounter: sensor.stealthCounter,
+    homingBonus: sensor.homingBonus,
+    overdriveChargeMult: avionics.overdriveChargeMult,
+    boostEfficiency: battery.boostEfficiency,
     frameRadius: frame.radius,
     frameShape: frame.shape,
   };

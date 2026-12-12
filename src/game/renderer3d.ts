@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ARENA_HEIGHT, ARENA_WIDTH } from '../data/missions';
+import { getLoadoutKey } from '../data/parts';
 import {
   buildDroneModel3D,
   disposeObject3D,
@@ -908,7 +909,7 @@ export class BattleRenderer3D {
 
     for (const drone of state.drones) {
       activeIds.add(drone.id);
-      const key = `${drone.loadout.frameId}|${drone.loadout.propulsionId}|${drone.loadout.weaponId}|${drone.loadout.thermalId}|${drone.team}`;
+      const key = `${getLoadoutKey(drone.loadout)}|${drone.team}`;
       let entry = this.droneRigs.get(drone.id);
 
       if (!entry || entry.loadoutKey !== key) {
@@ -1072,8 +1073,14 @@ export class BattleRenderer3D {
       mesh.rotation.y = -Math.atan2(p.vy, p.vx);
       if (p.kind === 'laser') {
         mesh.scale.set(6.4, 0.62, 0.62);
-      } else if (p.kind === 'missile') {
-        mesh.scale.set(1.75, 1.4, 1.4);
+      } else if (p.kind === 'emp') {
+        mesh.scale.set(2.4, 2.2, 3.6);
+      } else if (p.kind === 'loitering') {
+        mesh.scale.set(2.1, 1.35, 2.8);
+      } else if (p.kind === 'explosive') {
+        mesh.scale.set(1.9, 1.65, 1.65);
+      } else if (p.kind === 'missile' || p.kind === 'rocket') {
+        mesh.scale.set(1.8, 1.35, 1.35);
       } else {
         const s = p.radius > 3.2 ? 1.65 : 1.1;
         mesh.scale.set(s * 1.4, s, s);
@@ -1342,7 +1349,7 @@ export class BattleRenderer3D {
 
     ctx.fillStyle = '#fb923c';
     for (const p of state.projectiles) {
-      if (p.kind !== 'missile') continue;
+      if (p.kind !== 'missile' && p.kind !== 'loitering' && p.kind !== 'rocket') continue;
       ctx.fillRect(rx + p.x * scaleX - 1, ry + p.y * scaleY - 1, 2, 2);
     }
 
@@ -2137,7 +2144,7 @@ export class CustomPreview3D {
   }
 
   public setLoadout(loadout: Loadout): void {
-    const key = `${loadout.frameId}|${loadout.propulsionId}|${loadout.weaponId}|${loadout.thermalId}`;
+    const key = getLoadoutKey(loadout);
     if (key === this.loadoutKey && this.rig) return;
     this.loadoutKey = key;
 
@@ -2255,7 +2262,7 @@ export class DryFireBench3D {
   }
 
   public setLoadout(loadout: Loadout): void {
-    const key = `${loadout.frameId}|${loadout.propulsionId}|${loadout.weaponId}|${loadout.thermalId}`;
+    const key = getLoadoutKey(loadout);
     if (key === this.loadoutKey && this.rig) return;
     this.loadoutKey = key;
 

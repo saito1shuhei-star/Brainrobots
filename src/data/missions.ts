@@ -1,13 +1,18 @@
 import { clamp } from '../game/stats';
 import type {
+  AvionicsId,
+  BatteryId,
+  CoolingId,
   CoverRect,
   EnemyRole,
   EnemySpawnSpec,
   FrameId,
+  Loadout,
   MissionDef,
   MissionRecord,
-  PropulsionId,
-  ThermalId,
+  MotorId,
+  PropulsorId,
+  SensorId,
   WeaponId,
 } from '../game/types';
 
@@ -15,6 +20,19 @@ export const ARENA_WIDTH = 1400;
 export const ARENA_HEIGHT = 1400;
 export const AMBIENT_TEMP_C = 32;
 export const ENDLESS_MISSION_ID = 'endless';
+
+function makeLoadout(partial: Partial<Loadout>): Loadout {
+  return {
+    frameId: partial.frameId ?? 'alli_std',
+    motorId: partial.motorId ?? 'bldc_outrunner',
+    propulsorId: partial.propulsorId ?? 'ducted_quad_fan',
+    weaponId: partial.weaponId ?? 'autocannon_20',
+    sensorId: partial.sensorId ?? 'eoir_std',
+    avionicsId: partial.avionicsId ?? 'mems_fcu',
+    batteryId: partial.batteryId ?? 'solid_state_cell',
+    coolingId: partial.coolingId ?? 'al_heatsink',
+  };
+}
 
 export const ENDLESS_ARENA_COVERS: CoverRect[] = [
   { x: 240, y: 420, w: 150, h: 56, height: 5.2, label: 'END-NW' },
@@ -30,9 +48,9 @@ export const ENDLESS_MISSION_DEF: MissionDef = {
   id: ENDLESS_MISSION_ID,
   order: 99,
   title: 'ENDLESS：エンドレス模擬戦',
-  subtitle: '広大アリーナ無限Wave連戦・到達記録',
+  subtitle: '広大アリーナ無限Wave連戦・各国UCAV武装出現',
   description:
-    '試験03クリアで解放。140m級アリーナでWave突破ごとに機体を一部回復しながら、段階強化される敵無人機群を自らの操縦で迎え撃ちます。',
+    '試験03クリアで解放。140m級アリーナでWave突破ごとに機体を一部回復しながら、各国武装を搭載した敵無人機群を自らの操縦で迎え撃ちます。',
   requiredMissionId: 'ace_duel',
   rewardExpWin: 45,
   rewardExpLoss: 35,
@@ -49,7 +67,7 @@ export const MISSIONS: MissionDef[] = [
     id: 'formation_std',
     order: 1,
     title: '試験01：対抗2機編隊（標準）',
-    subtitle: '軽装スカウト ＋ 中距離支援機（140m試験場）',
+    subtitle: '軽装FPVスカウト ＋ 中距離精密支援機',
     description:
       '広大な大型テストハンガーでの基本実戦操縦試験。遮蔽物を使って射線を切り、ブースト回避と射撃で2機編隊を撃破せよ。',
     rewardExpWin: 70,
@@ -69,15 +87,16 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'E-01',
-        name: '軽装スカウト機',
+        name: '軽装FPVスカウト機',
         role: 'scout',
         threatRating: 1.4,
-        loadout: {
+        loadout: makeLoadout({
           frameId: 'cfrp_light',
-          propulsionId: 'ducted_quad',
+          motorId: 'high_kv_race',
+          propulsorId: 'triblade_carbon',
           weaponId: 'autocannon_20',
-          thermalId: 'solid_state',
-        },
+          batteryId: 'high_c_lipo',
+        }),
         control: { level: 1, exp: 0, tuning: 80 },
         x: 380,
         y: 340,
@@ -86,15 +105,16 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'E-02',
-        name: '汎用支援機',
+        name: '汎用マークスマン支援機',
         role: 'rifleman',
         threatRating: 2.2,
-        loadout: {
+        loadout: makeLoadout({
           frameId: 'cfrp_light',
-          propulsionId: 'ducted_quad',
+          motorId: 'bldc_outrunner',
+          propulsorId: 'ducted_quad_fan',
           weaponId: 'burst_127',
-          thermalId: 'solid_state',
-        },
+          sensorId: 'flir_wide',
+        }),
         control: { level: 1, exp: 0, tuning: 36 },
         x: 1020,
         y: 360,
@@ -107,9 +127,9 @@ export const MISSIONS: MissionDef[] = [
     id: 'heavy_pair',
     order: 2,
     title: '試験02：重装砲撃ペア',
-    subtitle: 'SiC装甲前衛 ＋ 長距離35mmコイル砲',
+    subtitle: 'SiCガトリング前衛 ＋ MAM-L滑空爆撃機',
     description:
-      '重装前衛と長射程コイル砲機のコンビ。広大なアリーナの両翼から遮蔽物を伝って回り込み、後方砲撃機を先に仕留めるのが有効。',
+      '重装ガトリング前衛とトルコ系MAM-L精密滑空弾機のコンビ。広大なアリーナの両翼から遮蔽物を伝って回り込み、後方支援機を先に仕留めよ。',
     requiredMissionId: 'formation_std',
     rewardExpWin: 95,
     rewardExpLoss: 45,
@@ -129,32 +149,36 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'E-03',
-        name: '装甲前衛機',
+        name: '装甲ガトリング前衛機',
         role: 'rifleman',
-        threatRating: 1.8,
-        loadout: {
+        threatRating: 2.0,
+        loadout: makeLoadout({
           frameId: 'sic_heavy',
-          propulsionId: 'ducted_quad',
-          weaponId: 'autocannon_20',
-          thermalId: 'pcm_fin',
-        },
+          motorId: 'axial_flux',
+          propulsorId: 'coaxial_contra',
+          weaponId: 'gau19_rotary',
+          coolingId: 'pcm_thermal_sink',
+        }),
         control: { level: 3, exp: 0, tuning: 24 },
         x: 440,
         y: 410,
         hpScale: 0.48,
-        fireIntervalScale: 2.25,
+        fireIntervalScale: 2.4,
       },
       {
         callsign: 'E-04',
-        name: '長距離コイル砲機',
+        name: 'MAM-L滑空支援機',
         role: 'heavy_gunner',
         threatRating: 3.6,
-        loadout: {
+        loadout: makeLoadout({
           frameId: 'alli_std',
-          propulsionId: 'micro_turbine',
-          weaponId: 'coilgun_35',
-          thermalId: 'cap_liquid',
-        },
+          motorId: 'micro_turboshaft',
+          propulsorId: 'ducted_quad_fan',
+          weaponId: 'mam_l_glide',
+          sensorId: 'laser_designator',
+          batteryId: 'supercap_burst',
+          coolingId: 'micro_liquid_loop',
+        }),
         control: { level: 4, exp: 0, tuning: 20 },
         x: 980,
         y: 260,
@@ -167,9 +191,9 @@ export const MISSIONS: MissionDef[] = [
     id: 'ace_duel',
     order: 3,
     title: '試験03：高熟練試験機（1vs1）',
-    subtitle: 'Lv.5 姿勢制御エース機との高速ドッグファイト',
+    subtitle: 'Lv.5 空中炸裂砲＆RCSエース機とのドッグファイト',
     description:
-      '高圧インペラ＋RCSで縦横に飛び回る評価用エース機との一騎打ち。偏差予測レティクルとブースト回避を駆使して撃ち勝て。',
+      '高圧インペラ＋RCSと30mmプログラム空中炸裂砲を備えた評価用エース機との一騎打ち。偏差予測レティクルとブースト回避で撃ち勝て。',
     requiredMissionId: 'heavy_pair',
     rewardExpWin: 120,
     rewardExpLoss: 55,
@@ -189,27 +213,31 @@ export const MISSIONS: MissionDef[] = [
         name: '高熟練評価機・蒼',
         role: 'ace_duelist',
         threatRating: 4.5,
-        loadout: {
+        loadout: makeLoadout({
           frameId: 'alli_std',
-          propulsionId: 'impeller_rcs',
-          weaponId: 'burst_127',
-          thermalId: 'cap_liquid',
-        },
+          motorId: 'axial_flux',
+          propulsorId: 'impeller_rcs_pack',
+          weaponId: 'airburst_30',
+          sensorId: 'aesa_radar',
+          avionicsId: 'dual_imu_esc',
+          batteryId: 'supercap_burst',
+          coolingId: 'micro_liquid_loop',
+        }),
         control: { level: 5, exp: 0, tuning: 58 },
         x: 700,
         y: 280,
         hpScale: 0.88,
-        fireIntervalScale: 1.45,
+        fireIntervalScale: 1.5,
       },
     ],
   },
   {
     id: 'barrage_trio',
     order: 4,
-    title: '試験04：飽和弾幕3機編隊',
-    subtitle: '散弾前衛 ＋ ステルス遊撃 ＋ ミサイル支援',
+    title: '試験04：多国籍飽和弾幕3機編隊',
+    subtitle: 'Vampire爆撃前衛 ＋ 徘徊子機ステルス ＋ APKWSロケット支援',
     description:
-      '散弾の近接突撃、ステルス機の側面攪乱、誘導ミサイルの長距離弾幕が交錯する3機混成戦。遮蔽物でミサイルを切って各個撃破せよ。',
+      '近接炸薬・徘徊ロイタリング子機・70mm誘導ロケットが交錯する多国籍混成戦。遮蔽物で誘導弾を切って各個撃破せよ。',
     requiredMissionId: 'ace_duel',
     rewardExpWin: 145,
     rewardExpLoss: 65,
@@ -228,64 +256,71 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'B-01',
-        name: '散弾突撃機',
+        name: 'Vampire近接爆撃機',
         role: 'scout',
         threatRating: 2.8,
-        loadout: {
+        loadout: makeLoadout({
           frameId: 'cfrp_light',
-          propulsionId: 'pulse_det',
-          weaponId: 'flechette_pod',
-          thermalId: 'solid_state',
-        },
+          motorId: 'pde_combustor',
+          propulsorId: 'triblade_carbon',
+          weaponId: 'fpv_bomblet',
+          batteryId: 'high_c_lipo',
+          coolingId: 'cu_vapor_chamber',
+        }),
         control: { level: 3, exp: 0, tuning: 76 },
         x: 320,
         y: 360,
         hpScale: 0.34,
-        fireIntervalScale: 3.0,
+        fireIntervalScale: 2.9,
       },
       {
         callsign: 'B-02',
-        name: 'ステルス遊撃機',
+        name: '徘徊子機ステルス機',
         role: 'rifleman',
-        threatRating: 2.5,
-        loadout: {
+        threatRating: 2.7,
+        loadout: makeLoadout({
           frameId: 'stealth_comp',
-          propulsionId: 'impeller_rcs',
-          weaponId: 'autocannon_20',
-          thermalId: 'solid_state',
-        },
+          motorId: 'halbach_servo',
+          propulsorId: 'impeller_rcs_pack',
+          weaponId: 'lancet_loiter',
+          sensorId: 'flir_wide',
+          avionicsId: 'ring_laser_gyro',
+        }),
         control: { level: 4, exp: 0, tuning: 66 },
         x: 700,
         y: 250,
         hpScale: 0.34,
-        fireIntervalScale: 2.95,
+        fireIntervalScale: 2.85,
       },
       {
         callsign: 'B-03',
-        name: 'ミサイル支援機',
+        name: 'APKWSロケット支援機',
         role: 'heavy_gunner',
         threatRating: 3.9,
-        loadout: {
+        loadout: makeLoadout({
           frameId: 'alli_std',
-          propulsionId: 'ion_grid',
-          weaponId: 'micro_missile',
-          thermalId: 'fuel_cell',
-        },
+          motorId: 'hall_ion_core',
+          propulsorId: 'ion_grid_emitter',
+          weaponId: 'apkws_rocket',
+          sensorId: 'laser_designator',
+          batteryId: 'fuel_cell_hb',
+          coolingId: 'cu_vapor_chamber',
+        }),
         control: { level: 4, exp: 0, tuning: 30 },
         x: 1080,
         y: 310,
         hpScale: 0.34,
-        fireIntervalScale: 2.75,
+        fireIntervalScale: 2.7,
       },
     ],
   },
   {
     id: 'laser_artillery',
     order: 5,
-    title: '試験05：レーザー＆重砲ペア',
-    subtitle: 'ステルスレーザー機 ＋ 軌道チタン重砲機',
+    title: '試験05：電子戦＆重貫通ペア',
+    subtitle: 'ステルスHPM電子戦機 ＋ BA-7対戦車ミサイル重機',
     description:
-      '高速レーザーを撃つステルス機と、高耐久コイル砲機の精鋭ペア。遮蔽物間のブースト移動で射線を切りながら狙い撃て。',
+      '姿勢と電力を削るHPMマイクロ波電子戦機と、高貫通BA-7ミサイル機の精鋭ペア。センサー・冷却を最適化し距離管理で押し切れ。',
     requiredMissionId: 'barrage_trio',
     rewardExpWin: 175,
     rewardExpLoss: 75,
@@ -304,37 +339,45 @@ export const MISSIONS: MissionDef[] = [
     enemies: [
       {
         callsign: 'L-01',
-        name: 'ステルスレーザー機',
+        name: 'ステルスHPM電子戦機',
         role: 'ace_duelist',
-        threatRating: 4.3,
-        loadout: {
+        threatRating: 4.4,
+        loadout: makeLoadout({
           frameId: 'stealth_comp',
-          propulsionId: 'vector_nozzle',
-          weaponId: 'pulse_laser',
-          thermalId: 'phase_radiator',
-        },
+          motorId: 'halbach_servo',
+          propulsorId: 'vector_nozzle_3d',
+          weaponId: 'ew_hpm_emitter',
+          sensorId: 'aesa_radar',
+          avionicsId: 'neural_fbw',
+          batteryId: 'supercap_burst',
+          coolingId: 'phase_radiator_wing',
+        }),
         control: { level: 6, exp: 0, tuning: 64 },
         x: 420,
         y: 280,
-        hpScale: 0.72,
-        fireIntervalScale: 1.9,
+        hpScale: 0.7,
+        fireIntervalScale: 1.95,
       },
       {
         callsign: 'H-02',
-        name: '軌道チタン重砲機',
+        name: '軌道チタンBA-7重攻撃機',
         role: 'heavy_gunner',
-        threatRating: 4.0,
-        loadout: {
+        threatRating: 4.2,
+        loadout: makeLoadout({
           frameId: 'orbital_ti',
-          propulsionId: 'micro_turbine',
-          weaponId: 'coilgun_35',
-          thermalId: 'flywheel_sc',
-        },
+          motorId: 'micro_turboshaft',
+          propulsorId: 'coaxial_contra',
+          weaponId: 'ba7_tandem',
+          sensorId: 'laser_designator',
+          avionicsId: 'cmg_stabilizer',
+          batteryId: 'flywheel_sc_pwr',
+          coolingId: 'micro_liquid_loop',
+        }),
         control: { level: 6, exp: 0, tuning: 26 },
         x: 980,
         y: 240,
         hpScale: 0.65,
-        fireIntervalScale: 1.8,
+        fireIntervalScale: 1.85,
       },
     ],
   },
@@ -342,9 +385,9 @@ export const MISSIONS: MissionDef[] = [
     id: 'final_command',
     order: 6,
     title: '試験06：最終・司令機＋護衛2機',
-    subtitle: 'Lv.9 司令試験機と多層防衛編隊',
+    subtitle: 'Lv.9 レーザー司令機 ＋ ブリムストーン＆スパイク護衛',
     description:
-      '高熟練のレーザー司令機を中心に、重装前衛と誘導ミサイル護衛が連携する最終評価試験。オーバードライブと操縦技量の集大成。',
+      '高熟練のレーザー司令機を中心に、ブリムストーン連装誘導弾とスパイクNLOS長距離護衛が連携する最終評価試験。カスタムと操縦技量の集大成。',
     requiredMissionId: 'laser_artillery',
     rewardExpWin: 220,
     rewardExpLoss: 90,
@@ -366,12 +409,16 @@ export const MISSIONS: MissionDef[] = [
         name: '戦術司令試験機・零',
         role: 'ace_duelist',
         threatRating: 5.4,
-        loadout: {
+        loadout: makeLoadout({
           frameId: 'orbital_ti',
-          propulsionId: 'vector_nozzle',
+          motorId: 'halbach_servo',
+          propulsorId: 'vector_nozzle_3d',
           weaponId: 'pulse_laser',
-          thermalId: 'flywheel_sc',
-        },
+          sensorId: 'neural_fcs',
+          avionicsId: 'neural_fbw',
+          batteryId: 'flywheel_sc_pwr',
+          coolingId: 'phase_radiator_wing',
+        }),
         control: { level: 9, exp: 0, tuning: 54 },
         x: 700,
         y: 230,
@@ -380,32 +427,39 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'GRD-1',
-        name: '重装護衛前衛機',
+        name: 'ブリムストーン護衛前衛機',
         role: 'scout',
-        threatRating: 2.9,
-        loadout: {
+        threatRating: 3.2,
+        loadout: makeLoadout({
           frameId: 'sic_heavy',
-          propulsionId: 'impeller_rcs',
-          weaponId: 'autocannon_20',
-          thermalId: 'pcm_fin',
-        },
+          motorId: 'axial_flux',
+          propulsorId: 'impeller_rcs_pack',
+          weaponId: 'brimstone_salvo',
+          sensorId: 'aesa_radar',
+          avionicsId: 'cmg_stabilizer',
+          coolingId: 'pcm_thermal_sink',
+        }),
         control: { level: 7, exp: 0, tuning: 35 },
         x: 340,
         y: 380,
         hpScale: 0.28,
-        fireIntervalScale: 3.6,
+        fireIntervalScale: 3.5,
       },
       {
         callsign: 'GRD-2',
-        name: '誘導ミサイル護衛機',
+        name: 'スパイクNLOS長距離護衛機',
         role: 'heavy_gunner',
-        threatRating: 3.8,
-        loadout: {
+        threatRating: 4.0,
+        loadout: makeLoadout({
           frameId: 'gyro_frame',
-          propulsionId: 'ion_grid',
-          weaponId: 'micro_missile',
-          thermalId: 'fuel_cell',
-        },
+          motorId: 'hall_ion_core',
+          propulsorId: 'ion_grid_emitter',
+          weaponId: 'spike_nlos',
+          sensorId: 'laser_designator',
+          avionicsId: 'ring_laser_gyro',
+          batteryId: 'fuel_cell_hb',
+          coolingId: 'cu_vapor_chamber',
+        }),
         control: { level: 7, exp: 0, tuning: 28 },
         x: 1060,
         y: 370,
@@ -420,7 +474,7 @@ export const MISSIONS: MissionDef[] = [
     title: '試験07：低軌道デブリ帯・無重力試験',
     subtitle: 'ORBITAL TRIAL・広大デブリ海域＆慣性ドリフト',
     description:
-      '試験06クリアで解放。地球低軌道の広大なデブリ帯で行う宇宙戦先行試験。強めの慣性ドリフトと控えめな減衰を制御しながら3機の軌道精鋭を撃墜せよ。',
+      '試験06クリアで解放。地球低軌道の広大なデブリ帯で行う宇宙戦先行試験。強めの慣性ドリフトを制御しながら3機の軌道精鋭を撃墜せよ。',
     requiredMissionId: 'final_command',
     environment: 'orbital',
     linearDrag: 0.58,
@@ -445,12 +499,16 @@ export const MISSIONS: MissionDef[] = [
         name: '低軌道レーザー司令機',
         role: 'ace_duelist',
         threatRating: 5.8,
-        loadout: {
+        loadout: makeLoadout({
           frameId: 'orbital_ti',
-          propulsionId: 'ion_grid',
+          motorId: 'hall_ion_core',
+          propulsorId: 'ion_grid_emitter',
           weaponId: 'pulse_laser',
-          thermalId: 'flywheel_sc',
-        },
+          sensorId: 'neural_fcs',
+          avionicsId: 'neural_fbw',
+          batteryId: 'flywheel_sc_pwr',
+          coolingId: 'phase_radiator_wing',
+        }),
         control: { level: 10, exp: 0, tuning: 48 },
         x: 700,
         y: 220,
@@ -459,15 +517,19 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'ORB-02',
-        name: '軌道ステルス遊撃機',
+        name: '軌道ステルスHPM遊撃機',
         role: 'scout',
-        threatRating: 3.6,
-        loadout: {
+        threatRating: 3.8,
+        loadout: makeLoadout({
           frameId: 'stealth_comp',
-          propulsionId: 'vector_nozzle',
-          weaponId: 'burst_127',
-          thermalId: 'phase_radiator',
-        },
+          motorId: 'halbach_servo',
+          propulsorId: 'vector_nozzle_3d',
+          weaponId: 'ew_hpm_emitter',
+          sensorId: 'aesa_radar',
+          avionicsId: 'ring_laser_gyro',
+          batteryId: 'supercap_burst',
+          coolingId: 'phase_radiator_wing',
+        }),
         control: { level: 8, exp: 0, tuning: 62 },
         x: 330,
         y: 340,
@@ -476,15 +538,19 @@ export const MISSIONS: MissionDef[] = [
       },
       {
         callsign: 'ORB-03',
-        name: '無重力ミサイル支援機',
+        name: '無重力コイル＆誘導支援機',
         role: 'heavy_gunner',
-        threatRating: 4.3,
-        loadout: {
+        threatRating: 4.4,
+        loadout: makeLoadout({
           frameId: 'gyro_frame',
-          propulsionId: 'ion_grid',
-          weaponId: 'micro_missile',
-          thermalId: 'fuel_cell',
-        },
+          motorId: 'hall_ion_core',
+          propulsorId: 'ion_grid_emitter',
+          weaponId: 'coilgun_35',
+          sensorId: 'laser_designator',
+          avionicsId: 'cmg_stabilizer',
+          batteryId: 'fuel_cell_hb',
+          coolingId: 'micro_liquid_loop',
+        }),
         control: { level: 8, exp: 0, tuning: 26 },
         x: 1070,
         y: 340,
@@ -525,29 +591,68 @@ const ENDLESS_FRAMES: FrameId[] = [
   'gyro_frame',
   'orbital_ti',
 ];
-const ENDLESS_PROPULSIONS: PropulsionId[] = [
-  'ducted_quad',
-  'impeller_rcs',
-  'micro_turbine',
-  'vector_nozzle',
-  'pulse_det',
-  'ion_grid',
+const ENDLESS_MOTORS: MotorId[] = [
+  'bldc_outrunner',
+  'high_kv_race',
+  'axial_flux',
+  'halbach_servo',
+  'micro_turboshaft',
+  'pde_combustor',
+  'hall_ion_core',
+];
+const ENDLESS_PROPULSORS: PropulsorId[] = [
+  'ducted_quad_fan',
+  'triblade_carbon',
+  'coaxial_contra',
+  'impeller_rcs_pack',
+  'vector_nozzle_3d',
+  'ion_grid_emitter',
 ];
 const ENDLESS_WEAPONS: WeaponId[] = [
   'autocannon_20',
   'burst_127',
+  'gau19_rotary',
   'flechette_pod',
+  'airburst_30',
+  'fpv_bomblet',
+  'apkws_rocket',
   'coilgun_35',
+  'mam_l_glide',
+  'lancet_loiter',
+  'ba7_tandem',
   'micro_missile',
+  'brimstone_salvo',
+  'spike_nlos',
   'pulse_laser',
+  'ew_hpm_emitter',
 ];
-const ENDLESS_THERMALS: ThermalId[] = [
-  'solid_state',
-  'cap_liquid',
-  'pcm_fin',
-  'fuel_cell',
-  'phase_radiator',
-  'flywheel_sc',
+const ENDLESS_SENSORS: SensorId[] = [
+  'eoir_std',
+  'flir_wide',
+  'aesa_radar',
+  'laser_designator',
+  'neural_fcs',
+];
+const ENDLESS_AVIONICS: AvionicsId[] = [
+  'mems_fcu',
+  'dual_imu_esc',
+  'ring_laser_gyro',
+  'cmg_stabilizer',
+  'neural_fbw',
+];
+const ENDLESS_BATTERIES: BatteryId[] = [
+  'solid_state_cell',
+  'high_c_lipo',
+  'supercap_burst',
+  'fuel_cell_hb',
+  'flywheel_sc_pwr',
+];
+const ENDLESS_COOLINGS: CoolingId[] = [
+  'al_heatsink',
+  'cu_vapor_chamber',
+  'micro_liquid_loop',
+  'pcm_thermal_sink',
+  'phase_radiator_wing',
 ];
 const ENDLESS_ROLES: EnemyRole[] = ['scout', 'rifleman', 'heavy_gunner', 'ace_duelist'];
 
@@ -560,12 +665,15 @@ export function generateEndlessWaveEnemies(wave: number): EnemySpawnSpec[] {
 
   const specs: EnemySpawnSpec[] = [];
   for (let i = 0; i < count; i++) {
-    const seed = wave * 5 + i * 3;
+    const seed = wave * 7 + i * 5;
     const weaponId = ENDLESS_WEAPONS[seed % ENDLESS_WEAPONS.length];
     const role =
-      weaponId === 'flechette_pod'
+      weaponId === 'flechette_pod' || weaponId === 'fpv_bomblet'
         ? 'scout'
-        : weaponId === 'coilgun_35' || weaponId === 'micro_missile'
+        : weaponId === 'coilgun_35' ||
+            weaponId === 'micro_missile' ||
+            weaponId === 'spike_nlos' ||
+            weaponId === 'mam_l_glide'
           ? 'heavy_gunner'
           : ENDLESS_ROLES[(seed + i) % ENDLESS_ROLES.length];
 
@@ -576,9 +684,13 @@ export function generateEndlessWaveEnemies(wave: number): EnemySpawnSpec[] {
       threatRating: 1.8 + (seed % 4) * 0.8 + wave * 0.15,
       loadout: {
         frameId: ENDLESS_FRAMES[(seed + 1) % ENDLESS_FRAMES.length],
-        propulsionId: ENDLESS_PROPULSIONS[(seed + 2) % ENDLESS_PROPULSIONS.length],
+        motorId: ENDLESS_MOTORS[(seed + 2) % ENDLESS_MOTORS.length],
+        propulsorId: ENDLESS_PROPULSORS[(seed + 3) % ENDLESS_PROPULSORS.length],
         weaponId,
-        thermalId: ENDLESS_THERMALS[(seed + 4) % ENDLESS_THERMALS.length],
+        sensorId: ENDLESS_SENSORS[(seed + 1) % ENDLESS_SENSORS.length],
+        avionicsId: ENDLESS_AVIONICS[(seed + 2) % ENDLESS_AVIONICS.length],
+        batteryId: ENDLESS_BATTERIES[(seed + 4) % ENDLESS_BATTERIES.length],
+        coolingId: ENDLESS_COOLINGS[(seed + 5) % ENDLESS_COOLINGS.length],
       },
       control: {
         level: enemyLevel,
