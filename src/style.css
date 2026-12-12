@@ -134,6 +134,11 @@ body,
   cursor: not-allowed;
 }
 
+.mute-btn.muted {
+  border-color: rgba(148, 163, 184, 0.32);
+  color: var(--muted);
+}
+
 /* ===================================================
    1. ホーム画面（全画面 3D 格納庫 + OSD）
    =================================================== */
@@ -183,6 +188,12 @@ body,
   border-radius: 10px;
   padding: clamp(5px, 1dvh, 8px) clamp(8px, 1.4vw, 14px);
   backdrop-filter: blur(6px);
+}
+
+.home-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .home-meta {
@@ -404,12 +415,87 @@ body,
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 8px;
+  gap: clamp(5px, 1vw, 10px);
+}
+
+.osd-center-action {
+  pointer-events: auto;
+  flex: 0 1 clamp(128px, 22vw, 198px);
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+}
+
+.osd-overdrive-btn {
+  position: relative;
+  width: 100%;
+  min-height: clamp(32px, 8dvh, 42px);
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(8, 13, 18, 0.72);
+  color: #94a3b8;
+  font-size: clamp(9.5px, 1.35vw, 11.5px);
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  cursor: pointer;
+  backdrop-filter: blur(5px);
+}
+
+.osd-overdrive-btn:disabled {
+  cursor: default;
+}
+
+.osd-overdrive-btn .od-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.55), rgba(34, 211, 238, 0.45));
+  transition: width 0.08s linear;
+  pointer-events: none;
+}
+
+.osd-overdrive-btn .od-label {
+  position: relative;
+  z-index: 1;
+  white-space: nowrap;
+}
+
+@keyframes odPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 8px rgba(34, 211, 238, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(245, 158, 11, 0.85);
+  }
+}
+
+.osd-overdrive-btn.ready {
+  border-color: #38bdf8;
+  color: #f8fafc;
+  animation: odPulse 1.05s infinite ease-in-out;
+}
+
+.osd-overdrive-btn.ready .od-fill {
+  background: linear-gradient(90deg, rgba(8, 145, 178, 0.9), rgba(245, 158, 11, 0.82));
+}
+
+.osd-overdrive-btn.active {
+  border-color: #67e8f9;
+  color: #ecfeff;
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.65);
+}
+
+.osd-overdrive-btn.active .od-fill {
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.8), rgba(56, 189, 248, 0.9));
 }
 
 .osd-meters {
   pointer-events: auto;
-  width: clamp(168px, 28vw, 268px);
+  width: clamp(162px, 27vw, 264px);
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
@@ -503,7 +589,8 @@ body,
 
 .osd-orders {
   pointer-events: auto;
-  width: clamp(188px, 31vw, 290px);
+  width: clamp(182px, 30vw, 286px);
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -658,6 +745,16 @@ body,
 .mission-card.endless.selected {
   border-color: #c084fc;
   background: rgba(168, 85, 247, 0.18);
+}
+
+.mission-card.orbital {
+  border-color: rgba(56, 189, 248, 0.48);
+  background: rgba(11, 29, 52, 0.82);
+}
+
+.mission-card.orbital.selected {
+  border-color: #67e8f9;
+  background: rgba(14, 116, 144, 0.34);
 }
 
 .mission-row-top {
@@ -1103,6 +1200,131 @@ body,
   color: #cbd5e1;
 }
 
+/* パーツ性能差分チップ */
+.part-diffs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.diff-chip {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.diff-chip.diff-pos {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+}
+
+.diff-chip.diff-neg {
+  color: #fda4af;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(251, 113, 133, 0.36);
+}
+
+/* カスタム3スロットプリセット */
+.preset-slots-card {
+  padding: 7px 9px;
+}
+
+.preset-slots-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.preset-slots-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--cyan);
+}
+
+.preset-slots-hint {
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+.preset-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.preset-slot {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.preset-slot.active {
+  border-color: var(--cyan);
+  background: rgba(34, 211, 238, 0.12);
+}
+
+.preset-load-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  flex: 1;
+  min-width: 0;
+  padding: 4px 5px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  cursor: pointer;
+}
+
+.preset-load-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.preset-slot-name {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--cyan);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.preset-slot-sub {
+  font-size: 9px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preset-save-btn {
+  appearance: none;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: rgba(15, 23, 34, 0.72);
+  color: #cbd5e1;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.preset-save-btn:hover {
+  background: rgba(34, 211, 238, 0.16);
+  color: #ecfeff;
+}
+
 /* 姿勢制御 */
 .section-head {
   display: flex;
@@ -1371,9 +1593,16 @@ body,
     flex-direction: column;
     align-items: stretch;
   }
+  .osd-center-action {
+    flex: none;
+    width: 100%;
+  }
   .osd-meters,
   .osd-orders {
     width: 100%;
+  }
+  .preset-slots-grid {
+    grid-template-columns: 1fr;
   }
   .split-layout {
     grid-template-columns: 1fr;

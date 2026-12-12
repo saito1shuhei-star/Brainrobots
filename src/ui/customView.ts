@@ -14,6 +14,7 @@ import type {
   ControlProfile,
   FrameId,
   Loadout,
+  LoadoutPreset,
   PartCategory,
   PropulsionId,
   ThermalId,
@@ -26,6 +27,79 @@ export interface CustomViewCallbacks {
   onReturnHome: () => void;
   onChangeLoadout: (next: Loadout) => void;
   onUnlockPart: (category: PartCategory, partId: string) => void;
+  onSavePreset: (slotIndex: number) => void;
+  onLoadPreset: (slotIndex: number) => void;
+}
+
+export interface PartDiffItem {
+  label: string;
+  text: string;
+  favorable: boolean;
+}
+
+export function computePartDiffs(
+  currentLoadout: Loadout,
+  control: ControlProfile,
+  category: PartCategory,
+  candidateId: string,
+): PartDiffItem[] {
+  const nextLoadout: Loadout = { ...currentLoadout };
+  if (category === 'frame') nextLoadout.frameId = candidateId as FrameId;
+  else if (category === 'propulsion') nextLoadout.propulsionId = candidateId as PropulsionId;
+  else if (category === 'weapon') nextLoadout.weaponId = candidateId as WeaponId;
+  else nextLoadout.thermalId = candidateId as ThermalId;
+
+  if (
+    nextLoadout.frameId === currentLoadout.frameId &&
+    nextLoadout.propulsionId === currentLoadout.propulsionId &&
+    nextLoadout.weaponId === currentLoadout.weaponId &&
+    nextLoadout.thermalId === currentLoadout.thermalId
+  ) {
+    return [];
+  }
+
+  const curStats = computeStats(currentLoadout, control);
+  const nextStats = computeStats(nextLoadout, control);
+  const curW = WEAPONS[currentLoadout.weaponId];
+  const nextW = WEAPONS[nextLoadout.weaponId];
+  const curDps = (curW.damage * curW.pellets) / Math.max(0.05, curW.fireInterval);
+  const nextDps = (nextW.damage * nextW.pellets) / Math.max(0.05, nextW.fireInterval);
+
+  const items: PartDiffItem[] = [];
+  const pushDiff = (
+    label: string,
+    delta: number,
+    unit: string,
+    higherIsBetter: boolean,
+    decimals = 0,
+    threshold = 0.4,
+  ) => {
+    if (Math.abs(delta) < threshold) return;
+    const sign = delta > 0 ? '+' : '';
+    const formatted = decimals > 0 ? delta.toFixed(decimals) : String(Math.round(delta));
+    items.push({
+      label,
+      text: `${label} ${sign}${formatted}${unit}`,
+      favorable: higherIsBetter ? delta > 0 : delta < 0,
+    });
+  };
+
+  pushDiff('HP', nextStats.maxHp - curStats.maxHp, '', true, 0, 1);
+  pushDiff('速度', nextStats.maxSpeed - curStats.maxSpeed, '', true, 0, 1);
+  pushDiff('火力', nextDps - curDps, '/s', true, 0, 1);
+  pushDiff('反動', nextStats.recoilImpactEstimate - curStats.recoilImpactEstimate, '%', false, 1, 0.2);
+  pushDiff('冷却', nextStats.coolingRate - curStats.coolingRate, '/s', true, 1, 0.2);
+  pushDiff('電力', nextStats.maxPower - curStats.maxPower, '', true, 0, 1);
+  return items;
+}
+
+function loadoutsEqual(a: Loadout, b: Loadout): boolean {
+  return (
+    a.frameId === b.frameId &&
+    a.propulsionId === b.propulsionId &&
+    a.weaponId === b.weaponId &&
+    a.thermalId === b.thermalId
+  );
 }
 
 export class CustomView {
@@ -36,6 +110,7 @@ export class CustomView {
 
   private floatRtEl!: HTMLElement;
   private summaryEl!: HTMLElement;
+  private presetBarEl!: HTMLElement;
   private statsGridEl!: HTMLElement;
   private catTabsEl!: HTMLElement;
   private partsListEl!: HTMLElement;
@@ -44,6 +119,7 @@ export class CustomView {
   private currentControl: ControlProfile;
   private currentUnlocked: UnlockedParts;
   private currentTokens: number;
+  private currentPresets: [LoadoutPreset, LoadoutPreset, LoadoutPreset];
 
   constructor(
     root: HTMLElement,
@@ -51,6 +127,7 @@ export class CustomView {
     initialControl: ControlProfile,
     initialUnlocked: UnlockedParts,
     initialTokens: number,
+    initialPresets: [LoadoutPreset, LoadoutPreset, LoadoutPreset],
     callbacks: CustomViewCallbacks,
   ) {
     this.root = root;
@@ -58,6 +135,7 @@ export class CustomView {
     this.currentControl = initialControl;
     this.currentUnlocked = initialUnlocked;
     this.currentTokens = initialTokens;
+    this.currentPresets = initialPresets;
     this.callbacks = callbacks;
     this.buildDom();
   }
@@ -79,6 +157,14 @@ export class CustomView {
         </section>
 
         <section class="split-right">
+          <div class="card preset-slots-card">
+            <div class="preset-slots-head">
+              <span class="preset-slots-title">装備プリセット（3スロット）</span>
+              <span class="preset-slots-hint">タップで切替 / 保存で上書き</span>
+            </div>
+            <div class="preset-slots-grid" data-role="preset-bar"></div>
+          </div>
+
           <div class="card stats-card">
             <div class="stats-grid" data-role="stats-grid"></div>
           </div>
@@ -101,6 +187,7 @@ export class CustomView {
     this.preview3d = new CustomPreview3D(q<HTMLCanvasElement>('preview-3d'));
     this.floatRtEl = q<HTMLElement>('custom-rt-pill');
     this.summaryEl = q<HTMLElement>('preview-summary');
+    this.presetBarEl = q<HTMLElement>('preset-bar');
     this.statsGridEl = q<HTMLElement>('stats-grid');
     this.catTabsEl = q<HTMLElement>('cat-tabs');
     this.partsListEl = q<HTMLElement>('parts-list');
@@ -117,6 +204,7 @@ export class CustomView {
           this.currentControl,
           this.currentUnlocked,
           this.currentTokens,
+          this.currentPresets,
         );
       });
     });
@@ -127,11 +215,13 @@ export class CustomView {
     control: ControlProfile,
     unlocked: UnlockedParts,
     researchTokens: number,
+    presets: [LoadoutPreset, LoadoutPreset, LoadoutPreset],
   ): void {
     this.currentLoadout = loadout;
     this.currentControl = control;
     this.currentUnlocked = unlocked;
     this.currentTokens = researchTokens;
+    this.currentPresets = presets;
     this.preview3d.setLoadout(loadout);
 
     const stats = computeStats(loadout, control);
@@ -140,6 +230,7 @@ export class CustomView {
     const propulsion = PROPULSIONS[loadout.propulsionId];
     const thermal = THERMALS[loadout.thermalId];
     const twRatio = (propulsion.thrust / (stats.totalMass * 9.8)).toFixed(1);
+    const dps = Math.round((weapon.damage * weapon.pellets) / Math.max(0.05, weapon.fireInterval));
 
     const unlockedCount =
       unlocked.frames.length +
@@ -166,8 +257,11 @@ export class CustomView {
         <span>総重量 ${stats.totalMass}kg</span>
         <span>慣性 ${stats.inertia.toFixed(1)}kg·m²</span>
         <span>推力比 ${twRatio}</span>
+        <span>火力 ${dps}/s</span>
       </div>
     `;
+
+    this.renderPresetBar(loadout, presets);
 
     this.statsGridEl.innerHTML = `
       <div class="stat-item"><span>耐久 HP</span><strong>${stats.maxHp} <small>(軽減${Math.round(stats.armorMitigation * 100)}%)</small></strong></div>
@@ -182,7 +276,7 @@ export class CustomView {
       btn.classList.toggle('active', btn.dataset.cat === this.category);
     });
 
-    this.partsListEl.innerHTML = this.renderPartsForCategory(loadout, unlocked, researchTokens);
+    this.partsListEl.innerHTML = this.renderPartsForCategory(loadout, control, unlocked, researchTokens);
 
     this.partsListEl.querySelectorAll<HTMLButtonElement>('[data-equip-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -204,6 +298,43 @@ export class CustomView {
     });
   }
 
+  private renderPresetBar(
+    loadout: Loadout,
+    presets: [LoadoutPreset, LoadoutPreset, LoadoutPreset],
+  ): void {
+    this.presetBarEl.innerHTML = presets
+      .map((slot, idx) => {
+        const hasData = slot.loadout !== null;
+        const isActive = hasData && slot.loadout !== null && loadoutsEqual(loadout, slot.loadout);
+        const summary = slot.loadout
+          ? `${FRAMES[slot.loadout.frameId].shortName}・${WEAPONS[slot.loadout.weaponId].shortName}`
+          : '未保存';
+        return `
+          <div class="preset-slot ${isActive ? 'active' : ''}">
+            <button type="button" class="preset-load-btn" data-preset-load="${idx}" ${hasData ? '' : 'disabled'}>
+              <span class="preset-slot-name">PRESET ${idx + 1}</span>
+              <span class="preset-slot-sub">${escapeHtml(summary)}</span>
+            </button>
+            <button type="button" class="preset-save-btn" data-preset-save="${idx}">保存</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.presetBarEl.querySelectorAll<HTMLButtonElement>('[data-preset-load]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.presetLoad);
+        if (Number.isInteger(idx)) this.callbacks.onLoadPreset(idx);
+      });
+    });
+    this.presetBarEl.querySelectorAll<HTMLButtonElement>('[data-preset-save]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.presetSave);
+        if (Number.isInteger(idx)) this.callbacks.onSavePreset(idx);
+      });
+    });
+  }
+
   public tick(dt: number, loadout: Loadout): void {
     this.preview3d.tick(dt, loadout);
   }
@@ -215,6 +346,7 @@ export class CustomView {
 
   private renderPartsForCategory(
     loadout: Loadout,
+    control: ControlProfile,
     unlocked: UnlockedParts,
     tokens: number,
   ): string {
@@ -237,6 +369,7 @@ export class CustomView {
           p.name,
           p.description,
           metrics,
+          computePartDiffs(loadout, control, 'frame', p.id),
         );
       }).join('');
     }
@@ -259,6 +392,7 @@ export class CustomView {
           p.name,
           p.description,
           metrics,
+          computePartDiffs(loadout, control, 'propulsion', p.id),
         );
       }).join('');
     }
@@ -281,6 +415,7 @@ export class CustomView {
           p.name,
           p.description,
           metrics,
+          computePartDiffs(loadout, control, 'weapon', p.id),
         );
       }).join('');
     }
@@ -301,6 +436,7 @@ export class CustomView {
         p.name,
         p.description,
         metrics,
+        computePartDiffs(loadout, control, 'thermal', p.id),
       );
     }).join('');
   }
@@ -314,8 +450,19 @@ export class CustomView {
     name: string,
     description: string,
     metrics: string[],
+    diffs: PartDiffItem[],
   ): string {
     const metricsHtml = metrics.map((m) => `<span>${escapeHtml(m)}</span>`).join('');
+    const diffsHtml =
+      diffs.length > 0
+        ? `<div class="part-diffs">${diffs
+            .map(
+              (d) =>
+                `<span class="diff-chip ${d.favorable ? 'diff-pos' : 'diff-neg'}">${escapeHtml(d.text)}</span>`,
+            )
+            .join('')}</div>`
+        : '';
+
     if (!isUnlocked) {
       const canAfford = tokens >= unlockCost;
       return `
@@ -326,6 +473,7 @@ export class CustomView {
           </div>
           <p class="part-desc">${escapeHtml(description)}</p>
           <div class="part-metrics">${metricsHtml}</div>
+          ${diffsHtml}
           <button type="button" class="unlock-btn" data-unlock-id="${id}" ${canAfford ? '' : 'disabled'}>
             ${canAfford ? `開発解放して装備 (-${unlockCost} RT)` : `RT不足 (必要 ${unlockCost} RT)`}
           </button>
@@ -341,6 +489,7 @@ export class CustomView {
         </div>
         <p class="part-desc">${escapeHtml(description)}</p>
         <div class="part-metrics">${metricsHtml}</div>
+        ${diffsHtml}
       </button>
     `;
   }

@@ -33,6 +33,7 @@ export type ThermalId =
 export type PartCategory = 'frame' | 'propulsion' | 'weapon' | 'thermal';
 export type FrameShape = 'hex' | 'oct' | 'diamond' | 'wedge' | 'ring' | 'truss';
 export type WeaponKind = 'ballistic' | 'laser' | 'missile';
+export type ArenaEnvironment = 'indoor' | 'orbital';
 
 export interface FramePart {
   id: FrameId;
@@ -246,8 +247,17 @@ export interface Particle {
   life: number;
   maxLife: number;
   color: string;
-  kind: 'spark' | 'smoke' | 'vent' | 'ring';
+  kind: 'spark' | 'smoke' | 'vent' | 'ring' | 'debris' | 'trail';
 }
+
+export type BattleAudioEvent =
+  | { type: 'fire'; weaponId: WeaponId; isPlayer: boolean }
+  | { type: 'hit_enemy'; damage: number; critical?: boolean }
+  | { type: 'hit_player'; damage: number }
+  | { type: 'overheat' }
+  | { type: 'kill'; isPlayer: boolean }
+  | { type: 'lock' }
+  | { type: 'overdrive' };
 
 export interface FloatingCallout {
   x: number;
@@ -295,6 +305,9 @@ export interface MissionDef {
   subtitle: string;
   description: string;
   requiredMissionId?: string;
+  environment?: ArenaEnvironment;
+  linearDrag?: number;
+  angularDampingMult?: number;
   rewardExpWin: number;
   rewardExpLoss: number;
   rewardTokensWin: number;
@@ -321,8 +334,12 @@ export interface BattleTelemetry {
   enemiesTotal: number;
   lockedTargetCallsign: string | null;
   isEndless: boolean;
+  isOrbital: boolean;
   wave: number;
   wavesCleared: number;
+  overdriveGauge: number;
+  overdriveActive: boolean;
+  overdriveRemaining: number;
 }
 
 export type BattlePhase = 'ready' | 'running' | 'won' | 'lost';
@@ -356,14 +373,27 @@ export interface BattleState {
   projectiles: Projectile[];
   particles: Particle[];
   callouts: FloatingCallout[];
+  audioEvents: BattleAudioEvent[];
   orders: TacticalOrders;
   manualFocusId: string | null;
   manualFocusTimer: number;
+  overdriveGauge: number;
+  overdriveActiveTimer: number;
+  overdriveDuration: number;
+  hitMarkerTimer: number;
+  hitMarkerKill: boolean;
+  playerDamageFlash: number;
+  slowMoTimer: number;
   nextEntitySeq: number;
   result: BattleResultSummary | null;
 }
 
 export type SceneId = 'home' | 'battle' | 'custom' | 'control';
+
+export interface LoadoutPreset {
+  name: string;
+  loadout: Loadout | null;
+}
 
 export interface SaveData {
   loadout: Loadout;
@@ -372,6 +402,8 @@ export interface SaveData {
   researchTokens: number;
   unlockedParts: UnlockedParts;
   missionRecords: Record<string, MissionRecord>;
+  presets: [LoadoutPreset, LoadoutPreset, LoadoutPreset];
+  soundMuted: boolean;
   endlessBestWave: number;
   battlesPlayed: number;
   wins: number;

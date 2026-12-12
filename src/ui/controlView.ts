@@ -21,6 +21,7 @@ export interface ControlViewCallbacks {
   onCalibrateTrain: () => void;
   onChangeTuning: (tuning: number) => void;
   onResetSave: () => void;
+  onDryFire?: () => void;
 }
 
 export class ControlView {
@@ -189,6 +190,7 @@ export class ControlView {
       .querySelector<HTMLButtonElement>('[data-action="dry-fire"]')
       ?.addEventListener('click', () => {
         triggerDryFireBurst(this.dryFireSim, this.currentLoadout, this.currentControl);
+        this.callbacks.onDryFire?.();
       });
 
     this.tuningSliderEl.addEventListener('input', () => {

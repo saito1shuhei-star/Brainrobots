@@ -12,8 +12,11 @@ import {
   THERMALS,
   WEAPONS,
 } from './data/parts';
+import { SoundEngine } from './game/audio';
 import {
+  activateTacticalOverdrive,
   createBattleState,
+  drainAudioEvents,
   evaluateBattleRewards,
   FIXED_DT,
   stepBattle,
@@ -32,6 +35,7 @@ import type {
   BattleState,
   FrameId,
   Loadout,
+  LoadoutPreset,
   MissionRank,
   MissionRecord,
   PartCategory,
@@ -60,6 +64,14 @@ function cloneInitialUnlocked(): UnlockedParts {
   };
 }
 
+function createDefaultPresets(): [LoadoutPreset, LoadoutPreset, LoadoutPreset] {
+  return [
+    { name: 'PRESET 1', loadout: null },
+    { name: 'PRESET 2', loadout: null },
+    { name: 'PRESET 3', loadout: null },
+  ];
+}
+
 export function createDefaultSave(): SaveData {
   return {
     loadout: { ...DEFAULT_LOADOUT },
@@ -68,6 +80,8 @@ export function createDefaultSave(): SaveData {
     researchTokens: 0,
     unlockedParts: cloneInitialUnlocked(),
     missionRecords: {},
+    presets: createDefaultPresets(),
+    soundMuted: false,
     endlessBestWave: 0,
     battlesPlayed: 0,
     wins: 0,
@@ -88,6 +102,29 @@ function uniqueValid<T extends string>(
     }
   }
   return Array.from(set);
+}
+
+function sanitizePresetLoadout(raw: unknown): Loadout | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<Loadout>;
+  if (
+    typeof candidate.frameId === 'string' &&
+    candidate.frameId in FRAMES &&
+    typeof candidate.propulsionId === 'string' &&
+    candidate.propulsionId in PROPULSIONS &&
+    typeof candidate.weaponId === 'string' &&
+    candidate.weaponId in WEAPONS &&
+    typeof candidate.thermalId === 'string' &&
+    candidate.thermalId in THERMALS
+  ) {
+    return {
+      frameId: candidate.frameId as FrameId,
+      propulsionId: candidate.propulsionId as PropulsionId,
+      weaponId: candidate.weaponId as WeaponId,
+      thermalId: candidate.thermalId as ThermalId,
+    };
+  }
+  return null;
 }
 
 const RANK_ORDER: Record<MissionRank, number> = { S: 3, A: 2, B: 1 };
@@ -155,6 +192,22 @@ export function migrateSaveData(raw: string | null): SaveData {
       }
     }
 
+    const presets = createDefaultPresets();
+    if (Array.isArray(parsed.presets)) {
+      for (let i = 0; i < 3; i++) {
+        const slot = parsed.presets[i];
+        if (!slot || typeof slot !== 'object') continue;
+        const validLoadout = sanitizePresetLoadout(slot.loadout);
+        presets[i] = {
+          name:
+            typeof slot.name === 'string' && slot.name.trim().length > 0
+              ? slot.name
+              : `PRESET ${i + 1}`,
+          loadout: validLoadout,
+        };
+      }
+    }
+
     const level = clamp(Math.round(parsed.control?.level ?? 1), 1, MAX_CONTROL_LEVEL);
     const exp = Math.max(0, Math.round(parsed.control?.exp ?? 0));
     const tuning = clamp(Math.round(parsed.control?.tuning ?? 50), 0, 100);
@@ -176,6 +229,8 @@ export function migrateSaveData(raw: string | null): SaveData {
       researchTokens,
       unlockedParts,
       missionRecords,
+      presets,
+      soundMuted: Boolean(parsed.soundMuted),
       endlessBestWave: Math.max(0, Math.round(parsed.endlessBestWave ?? 0)),
       battlesPlayed: Math.max(0, parsed.battlesPlayed ?? 0),
       wins,
@@ -207,6 +262,7 @@ function persistSaveData(save: SaveData): void {
 
 class AppController {
   private save: SaveData;
+  private sound: SoundEngine;
   private activeScene: SceneId = 'home';
   private battlePaused = false;
   private orders: TacticalOrders = {
@@ -232,7 +288,13 @@ class AppController {
 
   constructor(root: HTMLElement) {
     this.save = loadSaveData();
+    this.sound = new SoundEngine(this.save.soundMuted);
     this.battleState = this.makeFreshBattleState();
+
+    // 初回ユーザー操作で Web Audio Context を解放
+    const unlockOnce = () => this.sound.unlock();
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce, { passive: true });
 
     root.innerHTML = `
       <div class="app-shell">
@@ -259,6 +321,7 @@ class AppController {
       onStartBattle: () => this.startBattleFromUi(),
       onOpenCustom: () => this.switchScene('custom'),
       onOpenControl: () => this.switchScene('control'),
+      onToggleMute: () => this.handleToggleMute(),
     });
 
     this.battleView = new BattleView(this.panelBattle, {
@@ -267,10 +330,15 @@ class AppController {
         this.orders = { ...this.orders, ...next };
         this.battleState.orders = { ...this.orders };
       },
+      onActivateOverdrive: () => {
+        this.sound.unlock();
+        activateTacticalOverdrive(this.battleState);
+      },
       onTogglePause: () => {
         if (this.battleState.phase !== 'running') return;
         this.battlePaused = !this.battlePaused;
       },
+      onToggleMute: () => this.handleToggleMute(),
       onReturnHome: () => {
         this.battlePaused = false;
         this.resetBattleToReady();
@@ -300,6 +368,7 @@ class AppController {
       this.save.control,
       this.save.unlockedParts,
       this.save.researchTokens,
+      this.save.presets,
       {
         onReturnHome: () => this.switchScene('home'),
         onChangeLoadout: (nextLoadout: Loadout) => {
@@ -309,6 +378,12 @@ class AppController {
         },
         onUnlockPart: (category, partId) => {
           this.handleUnlockPart(category, partId);
+        },
+        onSavePreset: (slotIndex) => {
+          this.handleSavePreset(slotIndex);
+        },
+        onLoadPreset: (slotIndex) => {
+          this.handleLoadPreset(slotIndex);
         },
       },
     );
@@ -320,6 +395,10 @@ class AppController {
       this.save.researchTokens,
       {
         onReturnHome: () => this.switchScene('home'),
+        onDryFire: () => {
+          this.sound.unlock();
+          this.sound.playWeaponFire(this.save.loadout.weaponId, true);
+        },
         onLevelUp: () => {
           const ctrl = this.save.control;
           const reqExp = getExpForNextLevel(ctrl.level);
@@ -333,6 +412,8 @@ class AppController {
             this.save.researchTokens -= reqTokens;
             ctrl.level += 1;
             persistSaveData(this.save);
+            this.sound.unlock();
+            this.sound.playUnlock();
             this.syncAllViewsAfterProfileChange();
           }
         },
@@ -344,6 +425,8 @@ class AppController {
             this.save.researchTokens -= CALIBRATION_TOKEN_COST;
             this.save.control.exp += CALIBRATION_EXP_GAIN;
             persistSaveData(this.save);
+            this.sound.unlock();
+            this.sound.playWeaponFire(this.save.loadout.weaponId, true);
             this.syncAllViewsAfterProfileChange();
           }
         },
@@ -354,6 +437,7 @@ class AppController {
         },
         onResetSave: () => {
           this.save = createDefaultSave();
+          this.sound.setMuted(this.save.soundMuted);
           persistSaveData(this.save);
           this.resetBattleToReady();
           this.syncAllViewsAfterProfileChange();
@@ -367,6 +451,7 @@ class AppController {
       this.save.control,
       this.save.unlockedParts,
       this.save.researchTokens,
+      this.save.presets,
     );
     this.controlView.render(
       this.save.loadout,
@@ -377,7 +462,46 @@ class AppController {
     requestAnimationFrame((ts) => this.loop(ts));
   }
 
+  private handleToggleMute(): void {
+    this.save.soundMuted = this.sound.toggleMuted();
+    persistSaveData(this.save);
+    this.homeView.render(this.save);
+  }
+
+  private handleSavePreset(slotIndex: number): void {
+    if (slotIndex < 0 || slotIndex >= this.save.presets.length) return;
+    this.save.presets[slotIndex] = {
+      name: `PRESET ${slotIndex + 1}`,
+      loadout: { ...this.save.loadout },
+    };
+    persistSaveData(this.save);
+    this.sound.unlock();
+    this.sound.playLockOn();
+    this.syncAllViewsAfterProfileChange();
+  }
+
+  private handleLoadPreset(slotIndex: number): void {
+    if (slotIndex < 0 || slotIndex >= this.save.presets.length) return;
+    const presetLoadout = this.save.presets[slotIndex]?.loadout;
+    if (!presetLoadout) return;
+    const u = this.save.unlockedParts;
+    if (
+      !u.frames.includes(presetLoadout.frameId) ||
+      !u.propulsions.includes(presetLoadout.propulsionId) ||
+      !u.weapons.includes(presetLoadout.weaponId) ||
+      !u.thermals.includes(presetLoadout.thermalId)
+    ) {
+      return;
+    }
+    this.save.loadout = { ...presetLoadout };
+    persistSaveData(this.save);
+    this.sound.unlock();
+    this.sound.playLockOn();
+    this.syncAllViewsAfterProfileChange();
+  }
+
   private startBattleFromUi(): void {
+    this.sound.unlock();
     this.resetBattleToReady();
     this.battleState.phase = 'running';
     this.battlePaused = false;
@@ -389,6 +513,7 @@ class AppController {
 
   private handleUnlockPart(category: PartCategory, partId: string): void {
     const unlocked = this.save.unlockedParts;
+    let unlockedNow = false;
     if (category === 'frame' && partId in FRAMES) {
       const id = partId as FrameId;
       const cost = FRAMES[id].unlockCost;
@@ -396,6 +521,7 @@ class AppController {
         this.save.researchTokens -= cost;
         unlocked.frames.push(id);
         this.save.loadout = { ...this.save.loadout, frameId: id };
+        unlockedNow = true;
       }
     } else if (category === 'propulsion' && partId in PROPULSIONS) {
       const id = partId as PropulsionId;
@@ -404,6 +530,7 @@ class AppController {
         this.save.researchTokens -= cost;
         unlocked.propulsions.push(id);
         this.save.loadout = { ...this.save.loadout, propulsionId: id };
+        unlockedNow = true;
       }
     } else if (category === 'weapon' && partId in WEAPONS) {
       const id = partId as WeaponId;
@@ -412,6 +539,7 @@ class AppController {
         this.save.researchTokens -= cost;
         unlocked.weapons.push(id);
         this.save.loadout = { ...this.save.loadout, weaponId: id };
+        unlockedNow = true;
       }
     } else if (category === 'thermal' && partId in THERMALS) {
       const id = partId as ThermalId;
@@ -420,7 +548,12 @@ class AppController {
         this.save.researchTokens -= cost;
         unlocked.thermals.push(id);
         this.save.loadout = { ...this.save.loadout, thermalId: id };
+        unlockedNow = true;
       }
+    }
+    if (unlockedNow) {
+      this.sound.unlock();
+      this.sound.playUnlock();
     }
     persistSaveData(this.save);
     this.syncAllViewsAfterProfileChange();
@@ -453,6 +586,7 @@ class AppController {
       this.save.control,
       this.save.unlockedParts,
       this.save.researchTokens,
+      this.save.presets,
     );
     this.controlView.render(
       this.save.loadout,
@@ -478,6 +612,7 @@ class AppController {
         this.save.control,
         this.save.unlockedParts,
         this.save.researchTokens,
+        this.save.presets,
       );
     } else if (scene === 'control') {
       this.controlView.render(
@@ -516,8 +651,11 @@ class AppController {
         this.save.endlessBestWave,
         finalResult.wavesCleared,
       );
+      if (finalResult.wavesCleared > 0) this.sound.playVictory();
+      else this.sound.playDefeat();
     } else if (won) {
       this.save.wins += 1;
+      this.sound.playVictory();
       const mid = this.battleState.mission.id;
       const prev = this.save.missionRecords[mid];
       const nextRank = finalResult.rank;
@@ -533,6 +671,8 @@ class AppController {
         bestRank,
         firstSClaimed: Boolean(prev?.firstSClaimed || nextRank === 'S'),
       };
+    } else {
+      this.sound.playDefeat();
     }
 
     persistSaveData(this.save);
@@ -555,9 +695,13 @@ class AppController {
           stepBattle(this.battleState, FIXED_DT);
           this.accumulator -= FIXED_DT;
         }
+        const events = drainAudioEvents(this.battleState);
+        for (const ev of events) {
+          this.sound.playBattleEvent(ev);
+        }
         this.commitBattleResultIfNeeded();
       }
-      this.battleView.update(this.battleState, this.battlePaused);
+      this.battleView.update(this.battleState, this.battlePaused, this.save.soundMuted);
     } else if (this.activeScene === 'custom') {
       this.customView.tick(rawDt, this.save.loadout);
     } else if (this.activeScene === 'control') {

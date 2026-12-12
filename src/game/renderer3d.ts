@@ -24,6 +24,7 @@ export interface FpvCameraInput {
   hitFlash: number;
   stability: number;
   controlSkillFactor: number;
+  overdriveActive?: boolean;
   targetX?: number | null;
   targetY?: number | null;
   elapsed: number;
@@ -67,9 +68,16 @@ interface ProjectedEnemyMarker {
   onScreen: boolean;
 }
 
-export function computeCameraFovForMode(mode: CameraMode, aspect: number): number {
+export function computeCameraFovForMode(
+  mode: CameraMode,
+  aspect: number,
+  speedRatio = 0,
+  overdriveActive = false,
+): number {
   if (mode === 'fpv') {
-    return clamp(64 + (1.6 - clamp(aspect, 0.7, 2.2)) * 6, 60, 74);
+    const base = clamp(64 + (1.6 - clamp(aspect, 0.7, 2.2)) * 6, 60, 74);
+    const speedBoost = clamp(speedRatio, 0, 1) * 5.5 + (overdriveActive ? 3.5 : 0);
+    return clamp(base + speedBoost, 60, 82);
   }
   if (mode === 'follow') {
     return 46;
@@ -126,9 +134,12 @@ export function computeFpvCameraPose(
   smooth: FpvSmoothState,
 ): FpvCameraPose {
   const skill = clamp(input.controlSkillFactor, 0, 1);
-  // AI熟練度が高いほどジンバル安定化が強く働き、ブレや反動振動を抑える
-  const gimbalFactor = 1 - skill * 0.72;
-  const stabilityPenalty = clamp(1 - input.stability / 100, 0, 1);
+  // AI熟練度が高いほどジンバル安定化が強く働き、オーバードライブ時はほぼ完全ロック
+  const baseGimbal = 1 - skill * 0.72;
+  const gimbalFactor = input.overdriveActive ? baseGimbal * 0.18 : baseGimbal;
+  const stabilityPenalty = input.overdriveActive
+    ? 0
+    : clamp(1 - input.stability / 100, 0, 1);
 
   let targetBiasYaw = 0;
   if (
@@ -260,7 +271,7 @@ function createSafeWebGLRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.12;
     return renderer;
   } catch {
     return null;
@@ -283,7 +294,11 @@ function syncWebGLSize(
   const targetW = Math.floor(width * dpr);
   const targetH = Math.floor(height * dpr);
   const nextAspect = width / height;
-  if (canvas.width !== targetW || canvas.height !== targetH || Math.abs(camera.aspect - nextAspect) > 1e-4) {
+  if (
+    canvas.width !== targetW ||
+    canvas.height !== targetH ||
+    Math.abs(camera.aspect - nextAspect) > 1e-4
+  ) {
     renderer.setSize(width, height, false);
     camera.aspect = nextAspect;
     camera.updateProjectionMatrix();
@@ -337,8 +352,14 @@ export class BattleRenderer3D {
   private fog: THREE.FogExp2;
   private camera: THREE.PerspectiveCamera;
 
+  private indoorGroup = new THREE.Group();
+  private orbitalGroup = new THREE.Group();
   private coversGroup = new THREE.Group();
+  private floatingMarkers: THREE.Object3D[] = [];
+  private orbitalDebrisMeshes: { obj: THREE.Object3D; baseY: number; phase: number }[] = [];
+  private starfield: THREE.Points | null = null;
   private lastMissionId = '';
+  private currentOrbital = false;
 
   private droneRigs = new Map<string, { rig: DroneMeshRig; loadoutKey: string }>();
   private targetLockRing: THREE.Mesh;
@@ -347,6 +368,10 @@ export class BattleRenderer3D {
   private bulletGeo: THREE.BoxGeometry;
   private particlePool: THREE.Mesh[] = [];
   private particleGeo: THREE.BoxGeometry;
+  private debrisPool: THREE.Mesh[] = [];
+  private debrisGeo: THREE.DodecahedronGeometry;
+  private ringPool: THREE.Mesh[] = [];
+  private ringGeo: THREE.RingGeometry;
 
   private cameraMode: CameraMode = 'fpv';
   private camAzimuth = 0.0;
@@ -385,12 +410,14 @@ export class BattleRenderer3D {
     this.fog = new THREE.FogExp2(0x070b10, 0.0062);
     this.scene.fog = this.fog;
 
-    this.camera = new THREE.PerspectiveCamera(64, 1.77, 0.22, 240);
+    this.camera = new THREE.PerspectiveCamera(64, 1.77, 0.22, 340);
     this.renderer = createSafeWebGLRenderer(webglCanvas);
 
     addStandardLights(this.scene);
-    this.buildArenaEnvironment();
-    this.scene.add(this.coversGroup);
+    this.buildIndoorEnvironment();
+    this.buildOrbitalEnvironment();
+    this.scene.add(this.indoorGroup, this.orbitalGroup, this.coversGroup);
+    this.orbitalGroup.visible = false;
 
     const lockGeo = new THREE.RingGeometry(2.15, 2.58, 24);
     lockGeo.rotateX(-Math.PI / 2);
@@ -408,11 +435,78 @@ export class BattleRenderer3D {
 
     this.bulletGeo = new THREE.BoxGeometry(0.95, 0.18, 0.18);
     this.particleGeo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
+    this.debrisGeo = new THREE.DodecahedronGeometry(0.28, 0);
+    this.ringGeo = new THREE.RingGeometry(0.72, 1.0, 24);
+    this.ringGeo.rotateX(-Math.PI / 2);
 
     this.bindTouchControls();
   }
 
-  private buildArenaEnvironment(): void {
+  private addBoundaryHologram(
+    targetGroup: THREE.Group,
+    w: number,
+    h: number,
+    ringColor: number,
+  ): void {
+    // 外周上空のホログラム境界フレーム
+    const holoMat = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    const heights = [4.8, 9.2];
+    for (const hy of heights) {
+      const opacityScale = hy > 6 ? 0.16 : 0.32;
+      const mat = holoMat.clone();
+      mat.opacity = opacityScale;
+      const bars: [number, number, number, number][] = [
+        [0, -h * 0.5, w, 0.14],
+        [0, h * 0.5, w, 0.14],
+        [-w * 0.5, 0, 0.14, h],
+        [w * 0.5, 0, 0.14, h],
+      ];
+      for (const [bx, bz, bw, bd] of bars) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.12, bd), mat);
+        bar.position.set(bx, hy, bz);
+        targetGroup.add(bar);
+      }
+    }
+
+    // 中央上空戦術ホログラムリング
+    const centerRingGeo = new THREE.RingGeometry(11.5, 11.95, 48);
+    centerRingGeo.rotateX(-Math.PI / 2);
+    const centerRing = new THREE.Mesh(
+      centerRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: ringColor,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    centerRing.position.y = 0.06;
+    targetGroup.add(centerRing);
+
+    // 4隅空中マーカー（ゆっくり回転・浮遊）
+    const markerMat = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: 0.72,
+      wireframe: true,
+    });
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 0), markerMat);
+        diamond.position.set(sx * (w * 0.5 + 0.4), 6.2, sz * (h * 0.5 + 0.4));
+        targetGroup.add(diamond);
+        this.floatingMarkers.push(diamond);
+      }
+    }
+  }
+
+  private buildIndoorEnvironment(): void {
     const w = ARENA_WIDTH * WORLD_SCALE;
     const h = ARENA_HEIGHT * WORLD_SCALE;
 
@@ -424,12 +518,12 @@ export class BattleRenderer3D {
       metalness: 0.18,
     });
     const floor = new THREE.Mesh(floorGeo, floorMat);
-    this.scene.add(floor);
+    this.indoorGroup.add(floor);
 
     const grid = new THREE.GridHelper(Math.max(w, h), 15, 0x1f4059, 0x122232);
     grid.position.y = 0.02;
     grid.scale.set(w / Math.max(w, h), 1, h / Math.max(w, h));
-    this.scene.add(grid);
+    this.indoorGroup.add(grid);
 
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0x162231,
@@ -449,24 +543,132 @@ export class BattleRenderer3D {
       wall.position.set(wx, 0.95, wz);
       const trim = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.12, bd), trimMat);
       trim.position.set(wx, 1.92, wz);
-      this.scene.add(wall, trim);
+      this.indoorGroup.add(wall, trim);
     }
 
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(1.1, 3.2, 1.1), wallMat);
-        post.position.set(sx * (w * 0.5 + 0.4), 1.6, sz * (h * 0.5 + 0.4));
-        const light = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.6), beaconMat);
-        light.position.set(sx * (w * 0.5 + 0.4), 3.35, sz * (h * 0.5 + 0.4));
-        this.scene.add(post, light);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(1.1, 3.6, 1.1), wallMat);
+        post.position.set(sx * (w * 0.5 + 0.4), 1.8, sz * (h * 0.5 + 0.4));
+        const light = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.45, 0.65), beaconMat);
+        light.position.set(sx * (w * 0.5 + 0.4), 3.8, sz * (h * 0.5 + 0.4));
+        this.indoorGroup.add(post, light);
       }
     }
+
+    this.addBoundaryHologram(this.indoorGroup, w, h, 0x22d3ee);
   }
 
-  private syncCovers(mission: MissionDef): void {
+  private buildOrbitalEnvironment(): void {
+    const w = ARENA_WIDTH * WORLD_SCALE;
+    const h = ARENA_HEIGHT * WORLD_SCALE;
+
+    // 宇宙空間用の透過ホログラムグリッド
+    const grid = new THREE.GridHelper(Math.max(w, h), 14, 0x22d3ee, 0x16324f);
+    grid.position.y = 0.0;
+    grid.scale.set(w / Math.max(w, h), 1, h / Math.max(w, h));
+    const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
+    for (const m of gridMats) {
+      m.transparent = true;
+      m.opacity = 0.36;
+    }
+    this.orbitalGroup.add(grid);
+
+    // 360度スターフィールド（軽量 1 ドローコール）
+    const starCount = 720;
+    const positions = new Float32Array(starCount * 3);
+    const colors = new Float32Array(starCount * 3);
+    const palette = [
+      new THREE.Color(0xf8fafc),
+      new THREE.Color(0xbae6fd),
+      new THREE.Color(0xfde68a),
+    ];
+    for (let i = 0; i < starCount; i++) {
+      const u = ((i * 73.137) % 1 + 1) % 1;
+      const v = ((i * 41.913) % 1 + 1) % 1;
+      const theta = u * Math.PI * 2;
+      const phi = Math.acos(2 * v - 1);
+      const radius = 145 + (i % 7) * 14;
+      positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = radius * Math.cos(phi);
+      positions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
+
+      const c = palette[i % palette.length];
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const starMat = new THREE.PointsMaterial({
+      size: 1.4,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      fog: false,
+    });
+    this.starfield = new THREE.Points(starGeo, starMat);
+    this.orbitalGroup.add(this.starfield);
+
+    // 遠景の地球アーク＋大気リムグロー
+    const earthGroup = new THREE.Group();
+    earthGroup.position.set(12, -74, -124);
+    const earth = new THREE.Mesh(
+      new THREE.SphereGeometry(94, 36, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x0b3b76,
+        emissive: 0x07264d,
+        emissiveIntensity: 0.65,
+        roughness: 0.72,
+        metalness: 0.15,
+        fog: false,
+      }),
+    );
+    const atmoRim = new THREE.Mesh(
+      new THREE.SphereGeometry(96.4, 36, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.BackSide,
+        fog: false,
+        depthWrite: false,
+      }),
+    );
+    const cloudArc = new THREE.Mesh(
+      new THREE.TorusGeometry(94.4, 2.2, 8, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.24,
+        fog: false,
+      }),
+    );
+    cloudArc.rotation.x = Math.PI * 0.42;
+    cloudArc.rotation.y = 0.22;
+    earthGroup.add(earth, atmoRim, cloudArc);
+    this.orbitalGroup.add(earthGroup);
+
+    // 軌道試験区画ホログラム境界リング
+    this.addBoundaryHologram(this.orbitalGroup, w, h, 0x38bdf8);
+  }
+
+  private syncEnvironmentAndCovers(mission: MissionDef): void {
+    const isOrbital = mission.environment === 'orbital';
+    if (this.currentOrbital !== isOrbital) {
+      this.currentOrbital = isOrbital;
+      this.indoorGroup.visible = !isOrbital;
+      this.orbitalGroup.visible = isOrbital;
+      const bgHex = isOrbital ? 0x02050c : 0x070b10;
+      (this.scene.background as THREE.Color).setHex(bgHex);
+      this.fog.color.setHex(bgHex);
+    }
+
     if (this.lastMissionId === mission.id) return;
     this.lastMissionId = mission.id;
+    this.orbitalDebrisMeshes = [];
 
     while (this.coversGroup.children.length > 0) {
       const child = this.coversGroup.children[0];
@@ -474,30 +676,143 @@ export class BattleRenderer3D {
       disposeObject3D(child);
     }
 
-    const blockMat = new THREE.MeshStandardMaterial({
-      color: 0x1b2838,
-      roughness: 0.68,
-      metalness: 0.35,
+    if (isOrbital) {
+      const rockMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.85,
+        metalness: 0.25,
+        flatShading: true,
+      });
+      const trussMat = new THREE.MeshStandardMaterial({
+        color: 0x64748b,
+        roughness: 0.45,
+        metalness: 0.7,
+        flatShading: true,
+      });
+      const beaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+      mission.covers.forEach((c, idx) => {
+        const bw = c.w * WORLD_SCALE;
+        const bd = c.h * WORLD_SCALE;
+        const center = arenaToWorld(c.x + c.w * 0.5, c.y + c.h * 0.5);
+        const debrisGroup = new THREE.Group();
+        debrisGroup.position.set(center.x, 1.9, center.z);
+
+        // 大型デブリ岩塊
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.0, 0), rockMat);
+        rock.scale.set(bw * 0.56, 2.2, bd * 0.58);
+        rock.rotation.set(idx * 0.6, idx * 1.1, 0.3);
+        debrisGroup.add(rock);
+
+        // 漂流衛星トラス破片
+        const beam = new THREE.Mesh(
+          new THREE.BoxGeometry(bw * 0.92, 0.34, 0.42),
+          trussMat,
+        );
+        beam.position.set(0, 1.35, 0);
+        beam.rotation.set(0.2, idx * 0.5, 0.24);
+        const panel = new THREE.Mesh(
+          new THREE.BoxGeometry(bw * 0.45, 0.1, bd * 0.72),
+          new THREE.MeshStandardMaterial({
+            color: 0x0f3b64,
+            emissive: 0x0284c7,
+            emissiveIntensity: 0.35,
+            roughness: 0.3,
+          }),
+        );
+        panel.position.set(bw * 0.16, 1.55, 0);
+        panel.rotation.z = -0.35;
+        const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), beaconMat);
+        beacon.position.set(0, 2.55, 0);
+        debrisGroup.add(beam, panel, beacon);
+
+        this.coversGroup.add(debrisGroup);
+        this.orbitalDebrisMeshes.push({
+          obj: debrisGroup,
+          baseY: 1.9,
+          phase: idx * 1.7,
+        });
+      });
+      return;
+    }
+
+    // 屋内立体戦術ピラー
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0x131d29,
+      roughness: 0.75,
+      metalness: 0.45,
       flatShading: true,
     });
-    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xd97706 });
+    const blockMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2c3e,
+      roughness: 0.62,
+      metalness: 0.38,
+      flatShading: true,
+    });
+    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    const holoTopMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.6,
+    });
 
     for (const c of mission.covers) {
       const bw = c.w * WORLD_SCALE;
       const bd = c.h * WORLD_SCALE;
-      const bh = 3.4;
+      const bh = 3.8;
       const center = arenaToWorld(c.x + c.w * 0.5, c.y + c.h * 0.5);
+
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(bw + 0.35, 0.45, bd + 0.35),
+        baseMat,
+      );
+      plinth.position.set(center.x, 0.225, center.z);
 
       const block = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), blockMat);
       block.position.set(center.x, bh * 0.5, center.z);
-      this.coversGroup.add(block);
 
-      const topStripe = new THREE.Mesh(
-        new THREE.BoxGeometry(bw + 0.1, 0.16, bd + 0.1),
+      const midStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(bw + 0.12, 0.16, bd + 0.12),
         stripeMat,
       );
-      topStripe.position.set(center.x, bh + 0.05, center.z);
-      this.coversGroup.add(topStripe);
+      midStripe.position.set(center.x, bh * 0.68, center.z);
+
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(bw * 0.84, 0.32, bd * 0.84),
+        baseMat,
+      );
+      cap.position.set(center.x, bh + 0.16, center.z);
+
+      const antenna = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.09, 1.2, 6),
+        baseMat,
+      );
+      antenna.position.set(center.x, bh + 0.9, center.z);
+
+      const beacon = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.24, 0),
+        holoTopMat,
+      );
+      beacon.position.set(center.x, bh + 1.55, center.z);
+
+      this.coversGroup.add(plinth, block, midStripe, cap, antenna, beacon);
+    }
+  }
+
+  private animateEnvironment(elapsed: number): void {
+    for (let i = 0; i < this.floatingMarkers.length; i++) {
+      const m = this.floatingMarkers[i];
+      m.rotation.y = elapsed * 0.9 + i;
+      m.position.y = 6.2 + Math.sin(elapsed * 2.1 + i * 1.4) * 0.35;
+    }
+    if (this.currentOrbital) {
+      if (this.starfield) {
+        this.starfield.rotation.y = elapsed * 0.008;
+      }
+      for (const item of this.orbitalDebrisMeshes) {
+        item.obj.position.y = item.baseY + Math.sin(elapsed * 1.2 + item.phase) * 0.28;
+        item.obj.rotation.y = Math.sin(elapsed * 0.22 + item.phase) * 0.14;
+      }
     }
   }
 
@@ -548,7 +863,7 @@ export class BattleRenderer3D {
         stability: drone.stability,
         heatRatio: drone.heat / Math.max(1, drone.stats.heatCapacity),
         overheated: drone.overheated,
-        overdrive: playerMode === 'overdrive',
+        overdrive: playerMode === 'overdrive' || (isPlayer && state.overdriveActiveTimer > 0),
         cooling: playerMode === 'cooling',
         spreadRad: getEffectiveSpreadRad(drone),
         elapsed: state.elapsed,
@@ -606,6 +921,41 @@ export class BattleRenderer3D {
     return this.particlePool[index];
   }
 
+  private ensureDebrisMesh(index: number): THREE.Mesh {
+    while (this.debrisPool.length <= index) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.55,
+        metalness: 0.55,
+        flatShading: true,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const mesh = new THREE.Mesh(this.debrisGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.debrisPool.push(mesh);
+    }
+    return this.debrisPool[index];
+  }
+
+  private ensureRingMesh(index: number): THREE.Mesh {
+    while (this.ringPool.length <= index) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.ringGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.ringPool.push(mesh);
+    }
+    return this.ringPool[index];
+  }
+
   private syncProjectilesAndParticles(state: BattleState): void {
     const projs = state.projectiles;
     for (let i = 0; i < projs.length; i++) {
@@ -616,12 +966,12 @@ export class BattleRenderer3D {
       mesh.position.set(wp.x, 1.55, wp.z);
       mesh.rotation.y = -Math.atan2(p.vy, p.vx);
       if (p.kind === 'laser') {
-        mesh.scale.set(4.8, 0.55, 0.55);
+        mesh.scale.set(5.2, 0.58, 0.58);
       } else if (p.kind === 'missile') {
-        mesh.scale.set(1.5, 1.35, 1.35);
+        mesh.scale.set(1.6, 1.35, 1.35);
       } else {
         const s = p.radius > 3 ? 1.55 : 1.0;
-        mesh.scale.set(s * 1.2, s, s);
+        mesh.scale.set(s * 1.25, s, s);
       }
       (mesh.material as THREE.MeshBasicMaterial).color.set(p.color);
     }
@@ -629,40 +979,98 @@ export class BattleRenderer3D {
       this.bulletPool[i].visible = false;
     }
 
+    let basicIdx = 0;
+    let debrisIdx = 0;
+    let ringIdx = 0;
     const parts = state.particles;
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
-      const mesh = this.ensureParticleMesh(i);
       const wp = arenaToWorld(p.x, p.y);
       const lifeRatio = clamp(p.life / Math.max(0.01, p.maxLife), 0, 1);
-      mesh.visible = true;
-      mesh.position.set(wp.x, 1.45 + (1 - lifeRatio) * 1.1, wp.z);
-      const sz = p.size * 0.28 + (p.kind === 'smoke' ? (1 - lifeRatio) * 1.1 : 0);
-      mesh.scale.setScalar(Math.max(0.15, sz));
-      const mat = mesh.material as THREE.MeshBasicMaterial;
-      mat.color.set(p.color);
-      mat.opacity = lifeRatio * 0.85;
+
+      if (p.kind === 'ring') {
+        const ring = this.ensureRingMesh(ringIdx++);
+        ring.visible = true;
+        ring.position.set(wp.x, 1.45, wp.z);
+        const expand = 0.8 + (1 - lifeRatio) * 6.8;
+        ring.scale.setScalar(expand);
+        const mat = ring.material as THREE.MeshBasicMaterial;
+        mat.color.set(p.color);
+        mat.opacity = lifeRatio * 0.82;
+      } else if (p.kind === 'debris') {
+        const deb = this.ensureDebrisMesh(debrisIdx++);
+        deb.visible = true;
+        const arcY = 1.45 + Math.sin((1 - lifeRatio) * Math.PI) * 2.1;
+        deb.position.set(wp.x, Math.max(0.2, arcY), wp.z);
+        deb.rotation.set(
+          state.elapsed * 6.5 + i,
+          state.elapsed * 5.2 + i * 1.3,
+          state.elapsed * 4.1,
+        );
+        deb.scale.setScalar(Math.max(0.25, p.size * 0.25 * lifeRatio));
+        const mat = deb.material as THREE.MeshStandardMaterial;
+        mat.color.set(p.color);
+        mat.opacity = Math.min(1, lifeRatio * 1.4);
+      } else {
+        const mesh = this.ensureParticleMesh(basicIdx++);
+        mesh.visible = true;
+        const lift = p.kind === 'trail' ? 0.0 : (1 - lifeRatio) * (p.kind === 'smoke' ? 1.5 : 0.9);
+        mesh.position.set(wp.x, 1.45 + lift, wp.z);
+        const sz =
+          p.kind === 'trail'
+            ? p.size * 0.22 * lifeRatio
+            : p.size * 0.28 + (p.kind === 'smoke' ? (1 - lifeRatio) * 1.15 : 0);
+        mesh.scale.setScalar(Math.max(0.12, sz));
+        const mat = mesh.material as THREE.MeshBasicMaterial;
+        mat.color.set(p.color);
+        mat.opacity = lifeRatio * (p.kind === 'trail' ? 0.58 : 0.86);
+      }
     }
-    for (let i = parts.length; i < this.particlePool.length; i++) {
+    for (let i = basicIdx; i < this.particlePool.length; i++) {
       this.particlePool[i].visible = false;
+    }
+    for (let i = debrisIdx; i < this.debrisPool.length; i++) {
+      this.debrisPool[i].visible = false;
+    }
+    for (let i = ringIdx; i < this.ringPool.length; i++) {
+      this.ringPool[i].visible = false;
     }
   }
 
   private updateCamera(state: BattleState): void {
-    const desiredFov = computeCameraFovForMode(this.cameraMode, this.camera.aspect);
+    const player = state.drones.find((d) => d.team === 'player');
+    const speedRatio =
+      player && player.alive
+        ? clamp(Math.hypot(player.vx, player.vy) / Math.max(80, player.stats.maxSpeed), 0, 1)
+        : 0;
+    const isOverdrive = state.overdriveActiveTimer > 0;
+    const targetFov = computeCameraFovForMode(
+      this.cameraMode,
+      this.camera.aspect,
+      speedRatio,
+      isOverdrive,
+    );
     const desiredNear =
       this.cameraMode === 'fpv' ? 0.22 : this.cameraMode === 'follow' ? 0.4 : 0.5;
+    const nextFov =
+      this.cameraMode === 'fpv'
+        ? this.camera.fov + (targetFov - this.camera.fov) * 0.14
+        : targetFov;
+
     if (
-      Math.abs(this.camera.fov - desiredFov) > 0.05 ||
+      Math.abs(this.camera.fov - nextFov) > 0.04 ||
       Math.abs(this.camera.near - desiredNear) > 0.01
     ) {
-      this.camera.fov = desiredFov;
+      this.camera.fov = nextFov;
       this.camera.near = desiredNear;
       this.camera.updateProjectionMatrix();
     }
-    this.fog.density = this.cameraMode === 'fpv' ? 0.0062 : 0.0042;
+    this.fog.density = this.currentOrbital
+      ? 0.0016
+      : this.cameraMode === 'fpv'
+        ? 0.0062
+        : 0.0042;
 
-    const player = state.drones.find((d) => d.team === 'player');
     const lockedEnemy =
       player?.targetId != null
         ? state.drones.find((d) => d.id === player.targetId && d.alive) ?? null
@@ -684,6 +1092,7 @@ export class BattleRenderer3D {
           hitFlash: player.hitFlash,
           stability: player.stability,
           controlSkillFactor: player.stats.controlSkillFactor,
+          overdriveActive: isOverdrive,
           targetX: lockedEnemy?.x ?? null,
           targetY: lockedEnemy?.y ?? null,
           elapsed: state.elapsed,
@@ -735,6 +1144,33 @@ export class BattleRenderer3D {
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(this.focusTarget);
     this.camera.updateMatrixWorld();
+  }
+
+  private renderHitMarker2d(
+    ctx: CanvasRenderingContext2D,
+    state: BattleState,
+    cx: number,
+    cy: number,
+  ): void {
+    if (state.hitMarkerTimer <= 0) return;
+    const alpha = clamp(state.hitMarkerTimer / 0.22, 0, 1);
+    const isKill = state.hitMarkerKill;
+    const inner = isKill ? 7 : 5;
+    const outer = isKill ? 18 : 13;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = isKill ? '#fb7185' : '#f8fafc';
+    ctx.lineWidth = isKill ? 2.4 : 1.7;
+    ctx.beginPath();
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        ctx.moveTo(cx + sx * inner, cy + sy * inner);
+        ctx.lineTo(cx + sx * outer, cy + sy * outer);
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   private renderHudOverlay(
@@ -816,6 +1252,7 @@ export class BattleRenderer3D {
       ctx.fillRect(bx, by + 5, barW * stabRatio, 2.5);
     }
 
+    this.renderHitMarker2d(ctx, state, width * 0.5, height * 0.5);
     this.renderCallouts2d(ctx, state, width, height);
   }
 
@@ -830,34 +1267,104 @@ export class BattleRenderer3D {
     const cx = width * 0.5;
     const cy = height * 0.5;
     const minDim = Math.min(width, height);
+    const isOverdrive = state.overdriveActiveTimer > 0;
+    const heatRatio = player.heat / Math.max(1, player.stats.heatCapacity);
 
-    // 1. 穏やかなビネット質感
+    // 1. 通常ビネット
     const grad = ctx.createRadialGradient(cx, cy, minDim * 0.34, cx, cy, Math.hypot(cx, cy));
     grad.addColorStop(0, 'rgba(4, 7, 10, 0)');
-    grad.addColorStop(1, 'rgba(2, 6, 12, 0.34)');
+    grad.addColorStop(1, isOverdrive ? 'rgba(6, 54, 74, 0.36)' : 'rgba(2, 6, 12, 0.34)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
+
+    // 1b. 被弾時の赤ビネット＋カメラノイズ／グリッチ演出
+    if (state.playerDamageFlash > 0) {
+      const dmgAlpha = clamp(state.playerDamageFlash / 0.35, 0, 1);
+      const redGrad = ctx.createRadialGradient(cx, cy, minDim * 0.25, cx, cy, Math.hypot(cx, cy));
+      redGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
+      redGrad.addColorStop(1, `rgba(239, 68, 68, ${(0.44 * dmgAlpha).toFixed(3)})`);
+      ctx.fillStyle = redGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      // 短い水平グリッチバー
+      ctx.save();
+      const bars = Math.ceil(4 * dmgAlpha);
+      for (let i = 0; i < bars; i++) {
+        const gy = ((Math.sin(state.elapsed * 97 + i * 19.3) * 0.5 + 0.5) * height) | 0;
+        const gh = 2 + (i % 3);
+        ctx.fillStyle =
+          i % 2 === 0
+            ? `rgba(239, 68, 68, ${(0.28 * dmgAlpha).toFixed(3)})`
+            : `rgba(56, 189, 248, ${(0.22 * dmgAlpha).toFixed(3)})`;
+        ctx.fillRect(0, gy, width, gh);
+      }
+      ctx.restore();
+    }
+
+    // 1c. 過熱時のサーマル警告枠
+    if (player.overheated || heatRatio >= 0.82) {
+      const pulse = 0.45 + Math.sin(state.elapsed * 14) * 0.35;
+      ctx.save();
+      ctx.strokeStyle = player.overheated
+        ? `rgba(239, 68, 68, ${(0.72 * pulse).toFixed(3)})`
+        : `rgba(245, 158, 11, ${(0.55 * pulse).toFixed(3)})`;
+      ctx.lineWidth = player.overheated ? 3.5 : 2.2;
+      ctx.strokeRect(4, 4, width - 8, height - 8);
+      ctx.restore();
+    }
+
+    // 1d. TACTICAL OVERDRIVE 発動時のシアン放射スピードライン＆フレーム
+    if (isOverdrive) {
+      const odRatio = clamp(state.overdriveActiveTimer / Math.max(0.1, state.overdriveDuration), 0, 1);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.24)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + Math.sin(state.elapsed * 2) * 0.03;
+        const r0 = minDim * 0.42;
+        const r1 = Math.hypot(cx, cy);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+        ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(3, 3, width - 6, height - 6);
+
+      // 中央上部オーバードライブバー
+      const barW = Math.min(200, width * 0.34);
+      const bx = cx - barW * 0.5;
+      const by = Math.max(44, height * 0.12);
+      ctx.fillStyle = 'rgba(8, 13, 18, 0.72)';
+      ctx.fillRect(bx, by, barW, 5);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(bx, by, barW * odRatio, 5);
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`⚡ OVERDRIVE ACTIVE // ${state.overdriveActiveTimer.toFixed(1)}s`, cx, by - 4);
+      ctx.restore();
+    }
 
     // 2. 四隅カメラフレーム枠
     const padX = Math.max(12, width * 0.03);
     const padY = Math.max(12, height * 0.05);
     const brk = Math.max(14, Math.min(24, minDim * 0.055));
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.34)';
+    ctx.strokeStyle = isOverdrive
+      ? 'rgba(103, 232, 249, 0.72)'
+      : 'rgba(34, 211, 238, 0.34)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    // 左上
     ctx.moveTo(padX, padY + brk);
     ctx.lineTo(padX, padY);
     ctx.lineTo(padX + brk, padY);
-    // 右上
     ctx.moveTo(width - padX - brk, padY);
     ctx.lineTo(width - padX, padY);
     ctx.lineTo(width - padX, padY + brk);
-    // 左下
     ctx.moveTo(padX, height - padY - brk);
     ctx.lineTo(padX, height - padY);
     ctx.lineTo(padX + brk, height - padY);
-    // 右下
     ctx.moveTo(width - padX - brk, height - padY);
     ctx.lineTo(width - padX, height - padY);
     ctx.lineTo(width - padX, height - padY - brk);
@@ -867,19 +1374,23 @@ export class BattleRenderer3D {
     const speedM = (Math.hypot(player.vx, player.vy) * WORLD_SCALE).toFixed(1);
     const hdgDeg = ((Math.round(THREE.MathUtils.radToDeg(pose.yaw)) % 360) + 360) % 360;
     const gimbalPct = Math.round((1 - pose.gimbalFactor) * 100);
+    const camHeader = this.currentOrbital
+      ? 'CAM-01 // ORBITAL FPV'
+      : 'CAM-01 // FPV LIVE';
     ctx.save();
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.fillStyle = isOverdrive ? '#67e8f9' : 'rgba(226, 232, 240, 0.85)';
     ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('CAM-01 // FPV LIVE', cx + 4, padY + 10);
-    ctx.fillStyle = player.overheated ? '#ef4444' : '#34d399';
+    ctx.fillText(camHeader, cx + 4, padY + 10);
+    ctx.fillStyle = player.overheated ? '#ef4444' : isOverdrive ? '#38bdf8' : '#34d399';
     ctx.beginPath();
-    ctx.arc(cx - 58, padY + 6.5, 2.8, 0, Math.PI * 2);
+    ctx.arc(cx - 64, padY + 6.5, 2.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = 'rgba(148, 163, 184, 0.86)';
     ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const envTag = this.currentOrbital ? '  ZERO-G' : '';
     ctx.fillText(
-      `HDG ${String(hdgDeg).padStart(3, '0')}°  SPD ${speedM}m/s  STAB ${Math.round(player.stability)}%  GMB ${gimbalPct}%`,
+      `HDG ${String(hdgDeg).padStart(3, '0')}°  SPD ${speedM}m/s  STAB ${Math.round(player.stability)}%  GMB ${gimbalPct}%${envTag}`,
       cx,
       padY + 23,
     );
@@ -893,10 +1404,11 @@ export class BattleRenderer3D {
     const gap = Math.max(24, minDim * 0.068);
     const span = Math.max(58, minDim * 0.165);
 
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.32)';
+    ctx.strokeStyle = isOverdrive
+      ? 'rgba(103, 232, 249, 0.5)'
+      : 'rgba(34, 211, 238, 0.32)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    // 主水平線
     ctx.moveTo(-span, pitchPx);
     ctx.lineTo(-gap, pitchPx);
     ctx.moveTo(-gap, pitchPx);
@@ -905,7 +1417,7 @@ export class BattleRenderer3D {
     ctx.lineTo(span, pitchPx);
     ctx.moveTo(gap, pitchPx);
     ctx.lineTo(gap, pitchPx + 4);
-    // ±10度ピッチ目盛り
+
     const step10 = height * 0.095;
     for (const sign of [-1, 1]) {
       const ly = pitchPx + sign * step10;
@@ -919,11 +1431,12 @@ export class BattleRenderer3D {
     ctx.stroke();
     ctx.restore();
 
-    // 5. 中央レティクル & 散布インジケータリング
-    const spreadRad = getEffectiveSpreadRad(player);
+    // 5. 中央レティクル & 散布インジケータリング & ヒットマーカー
+    const spreadRad = getEffectiveSpreadRad(player) * (isOverdrive ? 0.45 : 1.0);
     const bloomRadius = clamp(12 + spreadRad * 110 + player.recoilAnim * 10, 12, 54);
-    const reticleColor =
-      player.stability >= 70
+    const reticleColor = isOverdrive
+      ? 'rgba(103, 232, 249, 0.95)'
+      : player.stability >= 70
         ? 'rgba(34, 211, 238, 0.85)'
         : player.stability >= 45
           ? 'rgba(245, 158, 11, 0.9)'
@@ -931,8 +1444,8 @@ export class BattleRenderer3D {
 
     ctx.save();
     ctx.strokeStyle = reticleColor;
-    ctx.lineWidth = 1.3;
-    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = isOverdrive ? 1.6 : 1.3;
+    ctx.setLineDash(isOverdrive ? [] : [4, 4]);
     ctx.beginPath();
     ctx.arc(cx, cy, bloomRadius, 0, Math.PI * 2);
     ctx.stroke();
@@ -960,9 +1473,15 @@ export class BattleRenderer3D {
       ctx.fillStyle = '#ef4444';
       ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(player.overheated ? 'WARN // OVERHEAT' : 'WARN // LOW POWER', cx, cy + bloomRadius + 16);
+      ctx.fillText(
+        player.overheated ? 'THERMAL CRITICAL // 過熱制限' : 'WARN // LOW POWER',
+        cx,
+        cy + bloomRadius + 16,
+      );
     }
     ctx.restore();
+
+    this.renderHitMarker2d(ctx, state, cx, cy);
 
     // 6. 敵機ロックオン枠＆画面外方向マーカー
     const edgeMarginX = 44;
@@ -997,19 +1516,15 @@ export class BattleRenderer3D {
         ctx.strokeStyle = isLocked ? '#22d3ee' : 'rgba(251, 113, 133, 0.82)';
         ctx.lineWidth = isLocked ? 1.8 : 1.2;
         ctx.beginPath();
-        // 4隅ブラケット
         ctx.moveTo(ex - boxHalf, ey - boxHalf + cornerLen);
         ctx.lineTo(ex - boxHalf, ey - boxHalf);
         ctx.lineTo(ex - boxHalf + cornerLen, ey - boxHalf);
-
         ctx.moveTo(ex + boxHalf - cornerLen, ey - boxHalf);
         ctx.lineTo(ex + boxHalf, ey - boxHalf);
         ctx.lineTo(ex + boxHalf, ey - boxHalf + cornerLen);
-
         ctx.moveTo(ex - boxHalf, ey + boxHalf - cornerLen);
         ctx.lineTo(ex - boxHalf, ey + boxHalf);
         ctx.lineTo(ex - boxHalf + cornerLen, ey + boxHalf);
-
         ctx.moveTo(ex + boxHalf - cornerLen, ey + boxHalf);
         ctx.lineTo(ex + boxHalf, ey + boxHalf);
         ctx.lineTo(ex + boxHalf, ey + boxHalf - cornerLen);
@@ -1040,7 +1555,6 @@ export class BattleRenderer3D {
         ctx.fillRect(bx, by + 5, barW * stabRatio, 2);
         ctx.restore();
       } else {
-        // 画面外方向インジケータ（背後時は反転して縁へ配置）
         let dirX = proj.sx - cx;
         let dirY = proj.sy - cy;
         if (!proj.inFront) {
@@ -1101,7 +1615,9 @@ export class BattleRenderer3D {
       ctx.save();
       ctx.globalAlpha = Math.min(1, (c.life / c.maxLife) * 1.3);
       ctx.fillStyle = c.color;
-      ctx.font = 'bold 11px sans-serif';
+      ctx.font = c.text.startsWith('-')
+        ? 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace'
+        : 'bold 11px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(c.text, proj.sx, proj.sy);
       ctx.restore();
@@ -1232,7 +1748,6 @@ export class BattleRenderer3D {
       return;
     }
 
-    // FPV 等の遠距離視認向けスクリーン空間フォールバック
     const maxRadiusPx = this.cameraMode === 'overview' ? 36 : 52;
     let bestEnemy: ProjectedEnemyMarker | null = null;
     let bestDist = maxRadiusPx;
@@ -1290,7 +1805,8 @@ export class BattleRenderer3D {
   }
 
   public render(state: BattleState): void {
-    this.syncCovers(state.mission);
+    this.syncEnvironmentAndCovers(state.mission);
+    this.animateEnvironment(state.elapsed);
     this.syncDrones(state);
     this.syncProjectilesAndParticles(state);
 

@@ -31,6 +31,7 @@ export interface HomeViewCallbacks {
   onStartBattle: () => void;
   onOpenCustom: () => void;
   onOpenControl: () => void;
+  onToggleMute: () => void;
 }
 
 export class HomeView {
@@ -39,6 +40,7 @@ export class HomeView {
   private preview3d!: CustomPreview3D;
 
   private metaEl!: HTMLElement;
+  private muteBtn!: HTMLButtonElement;
   private loadoutCardEl!: HTMLElement;
   private missionListEl!: HTMLElement;
   private missionDescEl!: HTMLElement;
@@ -62,9 +64,12 @@ export class HomeView {
           <header class="home-topbar">
             <div class="brand">
               <span class="brand-name">BRAINROBOTS</span>
-              <span class="brand-ver">v0.4 FPV</span>
+              <span class="brand-ver">v0.5 FPV</span>
             </div>
-            <div class="home-meta" data-role="home-meta"></div>
+            <div class="home-topbar-right">
+              <div class="home-meta" data-role="home-meta"></div>
+              <button type="button" class="osd-btn mute-btn" data-role="home-mute-btn" aria-label="サウンド切替">🔊 音ON</button>
+            </div>
           </header>
 
           <div class="home-body">
@@ -73,7 +78,7 @@ export class HomeView {
             <section class="home-mission-card" aria-label="出撃ミッション選択">
               <div class="home-section-head">
                 <h2>出撃ミッション</h2>
-                <span class="home-section-kicker">ARENA-04 // 3D FPV</span>
+                <span class="home-section-kicker">ARENA-04 / LEO ORBIT</span>
               </div>
               <div class="mission-list home-mission-list" data-role="home-missions"></div>
               <p class="mission-desc home-mission-desc" data-role="home-mission-desc"></p>
@@ -105,6 +110,7 @@ export class HomeView {
       screenOffsetX: 0.18,
     });
     this.metaEl = q<HTMLElement>('home-meta');
+    this.muteBtn = q<HTMLButtonElement>('home-mute-btn');
     this.loadoutCardEl = q<HTMLElement>('home-loadout');
     this.missionListEl = q<HTMLElement>('home-missions');
     this.missionDescEl = q<HTMLElement>('home-mission-desc');
@@ -112,6 +118,7 @@ export class HomeView {
     this.customSubEl = q<HTMLElement>('custom-sub');
     this.controlSubEl = q<HTMLElement>('control-sub');
 
+    this.muteBtn.addEventListener('click', () => this.callbacks.onToggleMute());
     this.root
       .querySelector<HTMLButtonElement>('[data-action="home-custom"]')
       ?.addEventListener('click', () => this.callbacks.onOpenCustom());
@@ -125,6 +132,9 @@ export class HomeView {
 
   public render(save: SaveData): void {
     this.preview3d.setLoadout(save.loadout);
+
+    this.muteBtn.textContent = save.soundMuted ? '🔇 OFF' : '🔊 ON';
+    this.muteBtn.classList.toggle('muted', save.soundMuted);
 
     const ctrl = save.control;
     const reqExp = getExpForNextLevel(ctrl.level);
@@ -198,6 +208,8 @@ export class HomeView {
       const unlocked = isMissionUnlocked(m.id, save.missionRecords);
       const rec = save.missionRecords[m.id];
       const selected = m.id === save.selectedMissionId ? 'selected' : '';
+      const orbitalClass = m.environment === 'orbital' ? 'orbital' : '';
+      const prefix = m.environment === 'orbital' ? '🛰 ' : '';
       const rankHtml = rec?.bestRank
         ? `<span class="rank-badge rank-${rec.bestRank.toLowerCase()}">${rec.bestRank}</span>`
         : unlocked
@@ -212,9 +224,9 @@ export class HomeView {
         : `試験0${m.order - 1}クリアで解放`;
 
       return `
-        <button type="button" class="mission-card ${selected} ${unlocked ? '' : 'locked'}" data-mission-id="${m.id}" ${unlocked ? '' : 'disabled'}>
+        <button type="button" class="mission-card ${orbitalClass} ${selected} ${unlocked ? '' : 'locked'}" data-mission-id="${m.id}" ${unlocked ? '' : 'disabled'}>
           <div class="mission-row-top">
-            <span class="mission-title">${escapeHtml(m.title)}</span>
+            <span class="mission-title">${prefix}${escapeHtml(m.title)}</span>
             ${rankHtml}
           </div>
           <div class="mission-sub">${escapeHtml(lockNote)}</div>

@@ -13,7 +13,9 @@ import { escapeHtml } from './canvasUtils';
 export interface BattleViewCallbacks {
   onStartBattle: () => void;
   onChangeOrder: (next: Partial<TacticalOrders>) => void;
+  onActivateOverdrive: () => void;
   onTogglePause: () => void;
+  onToggleMute: () => void;
   onReturnHome: () => void;
   onGoToCustom: () => void;
   onGoToControl: () => void;
@@ -35,6 +37,10 @@ export class BattleView {
   private overlayEl!: HTMLElement;
   private camModeBtn!: HTMLButtonElement;
   private pauseBtn!: HTMLButtonElement;
+  private muteBtn!: HTMLButtonElement;
+  private odBtn!: HTMLButtonElement;
+  private odFill!: HTMLElement;
+  private odLabel!: HTMLElement;
   private hpFill!: HTMLElement;
   private hpValue!: HTMLElement;
   private hpBadge!: HTMLElement;
@@ -68,6 +74,7 @@ export class BattleView {
             <div class="osd-cluster">
               <button type="button" class="osd-btn" data-action="back-home">← ホーム</button>
               <button type="button" class="osd-btn" data-role="pause-btn">⏸ 一時停止</button>
+              <button type="button" class="osd-btn mute-btn" data-role="battle-mute-btn" aria-label="サウンド切替">🔊</button>
               <div class="osd-status-pill" data-role="sub-status">待機中 ・ 命中 --</div>
             </div>
             <div class="osd-cluster">
@@ -111,6 +118,13 @@ export class BattleView {
                 <div class="meter-value" data-role="power-val">100%</div>
               </div>
             </aside>
+
+            <div class="osd-center-action">
+              <button type="button" class="osd-overdrive-btn" data-role="overdrive-btn" disabled>
+                <span class="od-fill" data-role="od-fill"></span>
+                <span class="od-label" data-role="od-label">OVERDRIVE 0%</span>
+              </button>
+            </div>
 
             <aside class="osd-orders" aria-label="自律戦術指示">
               <div class="osd-order-row">
@@ -160,6 +174,10 @@ export class BattleView {
     this.overlayEl = q<HTMLElement>('arena-overlay');
     this.camModeBtn = q<HTMLButtonElement>('cam-mode-btn');
     this.pauseBtn = q<HTMLButtonElement>('pause-btn');
+    this.muteBtn = q<HTMLButtonElement>('battle-mute-btn');
+    this.odBtn = q<HTMLButtonElement>('overdrive-btn');
+    this.odFill = q<HTMLElement>('od-fill');
+    this.odLabel = q<HTMLElement>('od-label');
     this.hpFill = q<HTMLElement>('hp-fill');
     this.hpValue = q<HTMLElement>('hp-val');
     this.hpBadge = q<HTMLElement>('hp-badge');
@@ -179,6 +197,8 @@ export class BattleView {
       ?.addEventListener('click', () => this.callbacks.onReturnHome());
 
     this.pauseBtn.addEventListener('click', () => this.callbacks.onTogglePause());
+    this.muteBtn.addEventListener('click', () => this.callbacks.onToggleMute());
+    this.odBtn.addEventListener('click', () => this.callbacks.onActivateOverdrive());
 
     this.camModeBtn.addEventListener('click', () => {
       const mode = this.renderer3d.toggleCameraMode();
@@ -220,10 +240,13 @@ export class BattleView {
     el.className = `meter-badge ${level}`;
   }
 
-  public update(state: BattleState, paused: boolean): void {
+  public update(state: BattleState, paused: boolean, soundMuted: boolean): void {
     this.renderer3d.render(state);
 
     const t = extractTelemetry(state);
+
+    this.muteBtn.textContent = soundMuted ? '🔇' : '🔊';
+    this.muteBtn.classList.toggle('muted', soundMuted);
 
     const hpPct = Math.max(0, Math.min(100, (t.playerHp / t.playerMaxHp) * 100));
     this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
@@ -267,12 +290,33 @@ export class BattleView {
       t.playerLowPower ? 'danger' : powerPct < 30 ? 'warn' : 'ok',
     );
 
+    // TACTICAL OVERDRIVE ボタン更新
+    if (t.overdriveActive) {
+      const remPct = Math.max(0, Math.min(100, (t.overdriveRemaining / state.overdriveDuration) * 100));
+      this.odFill.style.width = `${remPct.toFixed(1)}%`;
+      this.odLabel.textContent = `⚡ OVERDRIVE ${t.overdriveRemaining.toFixed(1)}s`;
+      this.odBtn.disabled = true;
+      this.odBtn.classList.remove('ready');
+      this.odBtn.classList.add('active');
+    } else {
+      const gPct = Math.max(0, Math.min(100, t.overdriveGauge));
+      const ready = gPct >= 100 && state.phase === 'running';
+      this.odFill.style.width = `${gPct.toFixed(1)}%`;
+      this.odLabel.textContent = ready
+        ? '⚡ OVERDRIVE 発動!'
+        : `OVERDRIVE ${Math.floor(gPct)}%`;
+      this.odBtn.disabled = !ready;
+      this.odBtn.classList.toggle('ready', ready);
+      this.odBtn.classList.remove('active');
+    }
+
     const lockText = t.lockedTargetCallsign ? `照準:${t.lockedTargetCallsign}` : '探索中';
     const timeText = `${t.elapsed.toFixed(1)}s`;
+    const envPrefix = t.isOrbital ? '🛰ZERO-G ・ ' : '';
     const enemyText = t.isEndless
       ? `W${t.wave}(突破${t.wavesCleared}) 残${t.enemiesRemaining}`
       : `残敵${t.enemiesRemaining}/${t.enemiesTotal}`;
-    this.subStatusEl.textContent = `${enemyText} ・ ${lockText} ・ 命中${t.playerAccuracy}% ・ ${timeText}`;
+    this.subStatusEl.textContent = `${envPrefix}${enemyText} ・ ${lockText} ・ 命中${t.playerAccuracy}% ・ ${timeText}`;
 
     this.pauseBtn.textContent = paused ? '▶ 再開' : '⏸ 一時停止';
     this.pauseBtn.disabled = state.phase !== 'running';
