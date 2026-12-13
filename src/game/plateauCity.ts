@@ -95,16 +95,16 @@ export function createEcefToLocalEnuMatrix(
 }
 
 /**
- * 戦術ホロ／白モデル調の建築マテリアル（暗色ネイビー基調＋高層シアンエッジ発光）
+ * ミリタリージオラマ／日照コンクリート調の建築マテリアル（艶消し石材・暖色ハイライト）
  * 単一シェーダー共有によりモバイルでも低ドローコール・60fps維持
  */
 function createTacticalBuildingMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
-    color: 0x3b4d63,
-    roughness: 0.72,
-    metalness: 0.28,
-    emissive: 0x0c2438,
-    emissiveIntensity: 0.35,
+    color: 0x8d887c,
+    roughness: 0.88,
+    metalness: 0.06,
+    emissive: 0x1b1915,
+    emissiveIntensity: 0.14,
     flatShading: false,
     polygonOffset: true,
     polygonOffsetFactor: 1,
@@ -137,23 +137,24 @@ function createTacticalBuildingMaterial(): THREE.MeshStandardMaterial {
       .replace(
         '#include <dithering_fragment>',
         `
-        // 高さグラデーション（低層ネイビー → 高層クールホワイト）＋フロアライン＋屋上シアン縁取り
+        // 自然光コンクリート階調（低層ダークコンクリート → 高層日照ウォームストーン）＋控えめな階層陰影
         float hNorm = clamp(vTacWorldPos.y / 65.0, 0.0, 1.0);
-        vec3 baseTint = mix(vec3(0.08, 0.14, 0.22), vec3(0.56, 0.68, 0.80), hNorm);
+        vec3 baseTint = mix(vec3(0.26, 0.25, 0.22), vec3(0.76, 0.72, 0.63), hNorm);
         float roofMask = smoothstep(0.62, 0.92, vTacWorldNormal.y);
-        float floorLine = smoothstep(0.92, 0.99, abs(sin(vTacWorldPos.y * 0.95)));
-        vec3 cyanGlow = vec3(0.14, 0.82, 0.95);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, baseTint, 0.45);
-        gl_FragColor.rgb += cyanGlow * (floorLine * 0.09 + roofMask * (0.14 + hNorm * 0.16));
+        float floorGroove = smoothstep(0.90, 0.99, abs(sin(vTacWorldPos.y * 0.95)));
+        vec3 warmSunTint = vec3(0.86, 0.80, 0.68);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, baseTint, 0.42);
+        gl_FragColor.rgb -= vec3(0.06, 0.06, 0.05) * floorGroove;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, warmSunTint, roofMask * 0.18);
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => 'brainrobots_plateau_tactical_v1';
+  mat.customProgramCacheKey = () => 'brainrobots_plateau_military_v11';
   return mat;
 }
 
 /**
- * 読み込み中／オフライン／CORS不可時用のプロシージャル丸の内スカイライン（同等戦術調色）
+ * 読み込み中／オフライン／CORS不可時用のプロシージャル丸の内スカイライン（日照コンクリート調）
  */
 function buildProceduralUrbanFallback(
   buildingMat: THREE.MeshStandardMaterial,
@@ -161,9 +162,9 @@ function buildProceduralUrbanFallback(
 ): THREE.Group {
   const group = new THREE.Group();
   const edgeMat = new THREE.LineBasicMaterial({
-    color: 0x38bdf8,
+    color: 0x9c927d,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.28,
   });
 
   // 丸の内駅前広場を囲む実寸感のビル群（リング状に配置し中央戦闘エリアを確保）

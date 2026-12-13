@@ -1,48 +1,47 @@
 /* =====================================================================
-   BRAINROBOTS v0.7 Design System
-   Synthesized from Material Design 3 (tonal surfaces, color roles, shape
-   scale, filter chips, spring easing) + Apple HIG (Liquid Glass floating
-   chrome, clarity, deference to 3D content, 44pt+ touch targets, tabular
-   numerals).
+   BRAINROBOTS v1.1 Design System
+   Ril × Toriyama Vintage Military Workshop UI
+   Warm Matte Charcoal-Teal Surfaces, Safety Orange & Pixel Yellow Accents,
+   Cream Stencil Typography, Friendly Rounded Tactile Controls.
    ===================================================================== */
 
 :root {
-  /* M3 Dark Tonal Surface Hierarchy */
-  --md-surface-dim: #070a0f;
-  --md-surface: #0d121a;
-  --md-surface-container-low: #121923;
-  --md-surface-container: #17202d;
-  --md-surface-container-high: #1e293a;
-  --md-surface-container-highest: #273449;
+  /* Vintage Military Workshop Tonal Surface Hierarchy */
+  --md-surface-dim: #161a18;
+  --md-surface: #1d2220;
+  --md-surface-container-low: #232a27;
+  --md-surface-container: #29312d;
+  --md-surface-container-high: #323c37;
+  --md-surface-container-highest: #3d4842;
 
-  /* M3 Content & Outline Roles */
-  --md-on-surface: #eef3f8;
-  --md-on-surface-variant: #94a3b8;
-  --md-outline: rgba(148, 163, 184, 0.24);
-  --md-outline-variant: rgba(148, 163, 184, 0.13);
+  /* Content & Outline Roles (Warm Cream Stencil) */
+  --md-on-surface: #f2ead8;
+  --md-on-surface-variant: #aab1a5;
+  --md-outline: rgba(242, 234, 216, 0.24);
+  --md-outline-variant: rgba(242, 234, 216, 0.13);
 
-  /* M3 Accent & Semantic Roles */
-  --md-primary: #38bdf8;
-  --md-primary-strong: #0ea5e9;
-  --md-on-primary: #031522;
-  --md-primary-container: rgba(56, 189, 248, 0.16);
-  --md-on-primary-container: #bae6fd;
+  /* Accent & Semantic Roles (Ril Safety Orange / Pixel Yellow / Vintage Teal) */
+  --md-primary: #eb862a;
+  --md-primary-strong: #d46c15;
+  --md-on-primary: #1a120a;
+  --md-primary-container: rgba(235, 134, 42, 0.18);
+  --md-on-primary-container: #fbdcb6;
 
-  --md-tertiary: #fbbf24;
-  --md-tertiary-container: rgba(251, 191, 36, 0.16);
-  --md-on-tertiary-container: #fde68a;
+  --md-tertiary: #f2c94c;
+  --md-tertiary-container: rgba(242, 201, 76, 0.16);
+  --md-on-tertiary-container: #fae59e;
 
-  --md-success: #34d399;
-  --md-success-container: rgba(52, 211, 153, 0.15);
-  --md-error: #fb7185;
-  --md-error-container: rgba(251, 113, 133, 0.15);
+  --md-success: #56a896;
+  --md-success-container: rgba(86, 168, 150, 0.16);
+  --md-error: #e05c4a;
+  --md-error-container: rgba(224, 92, 74, 0.16);
 
-  /* Apple HIG Liquid Glass (Floating Overlays over 3D only) */
-  --glass-bg: rgba(12, 18, 28, 0.66);
-  --glass-bg-strong: rgba(15, 22, 34, 0.8);
-  --glass-stroke: rgba(255, 255, 255, 0.11);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --glass-blur: blur(18px) saturate(160%);
+  /* Matte Workshop Panel Overlays (Warm Frosted Charcoal, Zero Neon Glare) */
+  --glass-bg: rgba(24, 29, 27, 0.78);
+  --glass-bg-strong: rgba(27, 33, 30, 0.9);
+  --glass-stroke: rgba(242, 234, 216, 0.16);
+  --glass-highlight: inset 0 1px 0 rgba(242, 234, 216, 0.08);
+  --glass-blur: blur(12px);
 
   /* M3 Shape Scale */
   --radius-xs: 8px;
@@ -204,7 +203,7 @@ button:focus-visible {
 
 .meta-pill.highlight {
   background: var(--md-primary-container);
-  border-color: rgba(56, 189, 248, 0.45);
+  border-color: rgba(235, 134, 42, 0.45);
   color: var(--md-on-primary-container);
 }
 
@@ -459,10 +458,10 @@ button:focus-visible {
 }
 
 .dock-btn.deploy {
-  border: 1px solid rgba(186, 230, 253, 0.4);
-  background: linear-gradient(135deg, #38bdf8, #0284c7);
+  border: 1px solid rgba(251, 220, 182, 0.4);
+  background: linear-gradient(135deg, #eb862a, #bd5d10);
   color: var(--md-on-primary);
-  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.36);
+  box-shadow: 0 8px 24px rgba(212, 108, 21, 0.36);
 }
 
 .dock-btn.deploy:hover {
@@ -714,11 +713,11 @@ button:focus-visible {
 
 .alt-btn.active {
   opacity: 0.98;
-  border-color: rgba(56, 189, 248, 0.85);
-  background: rgba(14, 165, 233, 0.38);
+  border-color: rgba(235, 134, 42, 0.85);
+  background: rgba(212, 108, 21, 0.38);
   color: #f0f9ff;
   transform: scale(0.94);
-  box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+  box-shadow: 0 0 16px rgba(235, 134, 42, 0.35);
 }
 
 .joystick-base {
@@ -741,17 +740,17 @@ button:focus-visible {
 
 .joystick-base.active {
   opacity: 0.96;
-  border-color: rgba(56, 189, 248, 0.8);
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.28);
+  border-color: rgba(235, 134, 42, 0.8);
+  box-shadow: 0 0 20px rgba(235, 134, 42, 0.28);
 }
 
 .joystick-knob {
   width: 42%;
   height: 42%;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 32%, #bae6fd, #0284c7);
+  background: radial-gradient(circle at 35% 32%, #fbdcb6, #bd5d10);
   border: 1.5px solid rgba(255, 255, 255, 0.78);
-  box-shadow: 0 3px 12px rgba(14, 165, 233, 0.42);
+  box-shadow: 0 3px 12px rgba(212, 108, 21, 0.42);
   pointer-events: none;
   will-change: transform;
 }
@@ -817,7 +816,7 @@ button:focus-visible {
   width: clamp(48px, 12.2dvh, 60px);
   height: clamp(48px, 12.2dvh, 60px);
   border-radius: 50%;
-  border: 1.5px solid rgba(56, 189, 248, 0.36);
+  border: 1.5px solid rgba(235, 134, 42, 0.36);
   background: rgba(10, 15, 24, 0.56);
   box-shadow: var(--glass-highlight);
   color: var(--md-on-surface-variant);
@@ -841,7 +840,7 @@ button:focus-visible {
   right: 0;
   bottom: 0;
   height: 0%;
-  background: rgba(56, 189, 248, 0.42);
+  background: rgba(235, 134, 42, 0.42);
   pointer-events: none;
 }
 
@@ -853,7 +852,7 @@ button:focus-visible {
 @keyframes odPulse {
   0%,
   100% {
-    box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+    box-shadow: 0 0 10px rgba(235, 134, 42, 0.45);
   }
   50% {
     box-shadow: 0 0 22px rgba(251, 191, 36, 0.85);
@@ -867,7 +866,7 @@ button:focus-visible {
 }
 
 .round-od-btn.ready .round-od-fill {
-  background: linear-gradient(0deg, rgba(14, 165, 233, 0.88), rgba(251, 191, 36, 0.84));
+  background: linear-gradient(0deg, rgba(212, 108, 21, 0.88), rgba(251, 191, 36, 0.84));
 }
 
 .round-od-btn.active {
@@ -966,7 +965,7 @@ button:focus-visible {
 }
 
 .mission-card.selected {
-  border-color: rgba(56, 189, 248, 0.65);
+  border-color: rgba(235, 134, 42, 0.65);
   background: var(--md-primary-container);
 }
 
@@ -985,7 +984,7 @@ button:focus-visible {
 }
 
 .mission-card.orbital {
-  border-color: rgba(56, 189, 248, 0.42);
+  border-color: rgba(235, 134, 42, 0.42);
   background: rgba(14, 116, 144, 0.16);
 }
 
@@ -1333,7 +1332,7 @@ button:focus-visible {
 
 .slot-chip.active {
   background: var(--md-primary-container);
-  border-color: rgba(56, 189, 248, 0.6);
+  border-color: rgba(235, 134, 42, 0.6);
 }
 
 .slot-chip span {
@@ -1452,7 +1451,7 @@ button:focus-visible {
   border-color: transparent;
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
-  box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.58);
+  box-shadow: inset 0 0 0 1.5px rgba(235, 134, 42, 0.58);
 }
 
 .chip-count {
@@ -1485,7 +1484,7 @@ button:focus-visible {
 }
 
 .part-card.selected {
-  border-color: rgba(56, 189, 248, 0.68);
+  border-color: rgba(235, 134, 42, 0.68);
   background: var(--md-primary-container);
 }
 
@@ -1665,7 +1664,7 @@ button:focus-visible {
 }
 
 .preset-slot.active {
-  border-color: rgba(56, 189, 248, 0.65);
+  border-color: rgba(235, 134, 42, 0.65);
   background: var(--md-primary-container);
 }
 
@@ -1768,7 +1767,7 @@ button:focus-visible {
 }
 
 .meter-fill.power {
-  background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+  background: linear-gradient(90deg, #d46c15, #eb862a);
 }
 
 .exp-row {
@@ -1840,7 +1839,7 @@ button:focus-visible {
 .preset-btn.active {
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
-  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(235, 134, 42, 0.5);
 }
 
 .tradeoff-bars {
@@ -1930,7 +1929,7 @@ button:focus-visible {
   width: 100%;
   min-height: 38px;
   border: 0;
-  background: linear-gradient(135deg, #38bdf8, #0284c7);
+  background: linear-gradient(135deg, #eb862a, #bd5d10);
   color: var(--md-on-primary);
   font-size: 12px;
   padding: 8px 14px;
@@ -1961,7 +1960,7 @@ button:focus-visible {
 }
 
 .mini-action-btn {
-  border: 1px solid rgba(56, 189, 248, 0.48);
+  border: 1px solid rgba(235, 134, 42, 0.48);
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
   font-size: 11.5px;
@@ -2078,7 +2077,7 @@ button:focus-visible {
 /* カテゴリ工学ガイド（開閉式アコーディオン） */
 .cat-guide-card {
   background: var(--md-surface-container-low);
-  border: 1px solid rgba(56, 189, 248, 0.22);
+  border: 1px solid rgba(235, 134, 42, 0.22);
   border-radius: var(--radius-md);
   overflow: hidden;
   flex-shrink: 0;
@@ -2100,7 +2099,7 @@ button:focus-visible {
 }
 
 .cat-guide-toggle:hover {
-  background: rgba(56, 189, 248, 0.06);
+  background: rgba(235, 134, 42, 0.06);
 }
 
 .cat-guide-summary {
@@ -2158,7 +2157,7 @@ button:focus-visible {
 /* 数式ボックス（共通） */
 .formula-box {
   background: rgba(7, 10, 15, 0.72);
-  border: 1px solid rgba(56, 189, 248, 0.24);
+  border: 1px solid rgba(235, 134, 42, 0.24);
   border-radius: var(--radius-sm);
   padding: 7px 10px;
   display: flex;
@@ -2170,7 +2169,7 @@ button:focus-visible {
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: #bae6fd;
+  color: #fbdcb6;
   font-variant-numeric: tabular-nums;
   word-break: break-word;
 }
@@ -2195,15 +2194,15 @@ button:focus-visible {
   font-weight: 700;
   padding: 2px 6px;
   border-radius: var(--radius-full);
-  background: rgba(56, 189, 248, 0.12);
-  color: #7dd3fc;
+  background: rgba(235, 134, 42, 0.12);
+  color: #79c4b4;
   white-space: nowrap;
 }
 
 .inspect-btn {
   appearance: none;
-  border: 1px solid rgba(56, 189, 248, 0.36);
-  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(235, 134, 42, 0.36);
+  background: rgba(235, 134, 42, 0.12);
   color: var(--md-on-primary-container);
   font-size: 10px;
   font-weight: 800;
@@ -2214,7 +2213,7 @@ button:focus-visible {
 }
 
 .inspect-btn:hover {
-  background: rgba(56, 189, 248, 0.24);
+  background: rgba(235, 134, 42, 0.24);
 }
 
 /* パーツ工学詳細シート（M3 Extra-Large + HIG Frosted Sheet） */
@@ -2410,7 +2409,7 @@ button:focus-visible {
 }
 
 .zeta-zone.opt {
-  background: rgba(56, 189, 248, 0.56);
+  background: rgba(235, 134, 42, 0.56);
 }
 
 .zeta-zone.crit {
