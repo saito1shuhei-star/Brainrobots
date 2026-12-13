@@ -16,8 +16,6 @@ export interface SharedTextures {
   solarPanel: PbrTextureSet;
   insectWing: THREE.CanvasTexture | null;
   earthSurface: THREE.CanvasTexture | null;
-  rilFacePlayer: THREE.CanvasTexture | null;
-  rilFaceEnemy: THREE.CanvasTexture | null;
 }
 
 let cachedTextures: SharedTextures | null = null;
@@ -683,155 +681,6 @@ function buildEarthTexture(): THREE.CanvasTexture | null {
   return toTexture(canvas, { srgb: true, repeatX: 1, repeatY: 1, anisotropy: 4 });
 }
 
-/**
- * Ril（リル）風 愛嬌たっぷりドットマトリクスLEDフェイスバイザーテクスチャ
- * （丸い黒モニター＋大きな発光ピクセル丸目＋白い瞳のハイライト＋頬の3本線）
- */
-function buildRilFaceTexture(team: 'player' | 'enemy'): THREE.CanvasTexture | null {
-  const w = 512;
-  const h = 256;
-  const pair = createCanvas(w, h);
-  if (!pair) return null;
-  const [canvas, c] = pair;
-
-  // 深いマットブラックのフェイスパネル背景
-  c.fillStyle = '#0e1112';
-  c.fillRect(0, 0, w, h);
-
-  // 内側モニター面のわずかな丸みグラデーション
-  const bgGrad = c.createRadialGradient(w * 0.5, h * 0.42, 18, w * 0.5, h * 0.5, w * 0.52);
-  bgGrad.addColorStop(0, '#181d1e');
-  bgGrad.addColorStop(1, '#090b0c');
-  c.fillStyle = bgGrad;
-  c.fillRect(0, 0, w, h);
-
-  const isPlayer = team === 'player';
-  const eyeY = h * 0.51;
-  const eyeRadius = isPlayer ? 66 : 60;
-  const eyePositions = [w * 0.33, w * 0.67];
-
-  for (let idx = 0; idx < 2; idx++) {
-    const ex = eyePositions[idx];
-
-    // 柔らかな内側LEDハロー（ギラつかず温かみのある光）
-    const glow = c.createRadialGradient(ex, eyeY, eyeRadius * 0.25, ex, eyeY, eyeRadius * 1.48);
-    if (isPlayer) {
-      glow.addColorStop(0, 'rgba(255, 224, 58, 0.45)');
-      glow.addColorStop(0.65, 'rgba(255, 190, 24, 0.14)');
-      glow.addColorStop(1, 'rgba(255, 180, 20, 0)');
-    } else {
-      glow.addColorStop(0, 'rgba(255, 118, 42, 0.45)');
-      glow.addColorStop(0.65, 'rgba(235, 72, 34, 0.14)');
-      glow.addColorStop(1, 'rgba(235, 72, 34, 0)');
-    }
-    c.fillStyle = glow;
-    c.beginPath();
-    c.arc(ex, eyeY, eyeRadius * 1.48, 0, Math.PI * 2);
-    c.fill();
-
-    // メインの丸い発光LED目玉
-    c.save();
-    c.beginPath();
-    c.arc(ex, eyeY, eyeRadius, 0, Math.PI * 2);
-    c.clip();
-
-    const coreGrad = c.createRadialGradient(ex, eyeY, 6, ex, eyeY, eyeRadius);
-    if (isPlayer) {
-      coreGrad.addColorStop(0, '#fff47d');
-      coreGrad.addColorStop(0.55, '#ffd824');
-      coreGrad.addColorStop(1, '#f09c0e');
-    } else {
-      coreGrad.addColorStop(0, '#ffd478');
-      coreGrad.addColorStop(0.5, '#ff7a26');
-      coreGrad.addColorStop(1, '#c9381c');
-    }
-    c.fillStyle = coreGrad;
-    c.fillRect(ex - eyeRadius, eyeY - eyeRadius, eyeRadius * 2, eyeRadius * 2);
-
-    // ドットマトリクスLEDのピクセル格子（Ril正面写真そのままの質感！）
-    const step = 9;
-    c.strokeStyle = isPlayer ? 'rgba(175, 110, 0, 0.34)' : 'rgba(120, 24, 10, 0.36)';
-    c.lineWidth = 1.6;
-    for (let gx = ex - eyeRadius; gx <= ex + eyeRadius; gx += step) {
-      c.beginPath();
-      c.moveTo(gx, eyeY - eyeRadius);
-      c.lineTo(gx, eyeY + eyeRadius);
-      c.stroke();
-    }
-    for (let gy = eyeY - eyeRadius; gy <= eyeY + eyeRadius; gy += step) {
-      c.beginPath();
-      c.moveTo(ex - eyeRadius, gy);
-      c.lineTo(ex + eyeRadius, gy);
-      c.stroke();
-    }
-
-    // 中央の可愛らしい白い丸瞳ハイライト
-    c.fillStyle = '#fffef4';
-    c.beginPath();
-    c.arc(ex, eyeY, isPlayer ? 13 : 11, 0, Math.PI * 2);
-    c.fill();
-
-    // 敵機のみ、少しお茶目なキリッと眉マスク（レッドリボン軍メカ風の愛嬌ある悪役感）
-    if (!isPlayer) {
-      c.fillStyle = '#0d1011';
-      c.beginPath();
-      if (idx === 0) {
-        c.moveTo(ex - eyeRadius - 6, eyeY - eyeRadius - 6);
-        c.lineTo(ex + eyeRadius + 6, eyeY - eyeRadius - 6);
-        c.lineTo(ex + eyeRadius + 6, eyeY - 10);
-        c.lineTo(ex - eyeRadius - 6, eyeY - 38);
-      } else {
-        c.moveTo(ex - eyeRadius - 6, eyeY - eyeRadius - 6);
-        c.lineTo(ex + eyeRadius + 6, eyeY - eyeRadius - 6);
-        c.lineTo(ex + eyeRadius + 6, eyeY - 38);
-        c.lineTo(ex - eyeRadius - 6, eyeY - 10);
-      }
-      c.closePath();
-      c.fill();
-    }
-    c.restore();
-  }
-
-  // 両脇の愛嬌3本線マーク（Rilのチャームポイント！）
-  c.strokeStyle = isPlayer ? '#f6f2e2' : '#f2b866';
-  c.lineWidth = 7.5;
-  c.lineCap = 'round';
-  const leftX = w * 0.135;
-  const rightX = w * 0.865;
-  const offsets: [number, number, number][] = [
-    [-22, -0.34, 18],
-    [0, 0.0, 20],
-    [22, 0.34, 18],
-  ];
-  for (const [dy, tilt, len] of offsets) {
-    // 左側3本
-    c.beginPath();
-    c.moveTo(leftX - Math.cos(tilt) * len * 0.5, eyeY + dy - Math.sin(tilt) * len * 0.5);
-    c.lineTo(leftX + Math.cos(tilt) * len * 0.5, eyeY + dy + Math.sin(tilt) * len * 0.5);
-    c.stroke();
-    // 右側3本（左右対称）
-    c.beginPath();
-    c.moveTo(rightX - Math.cos(-tilt) * len * 0.5, eyeY + dy - Math.sin(-tilt) * len * 0.5);
-    c.lineTo(rightX + Math.cos(-tilt) * len * 0.5, eyeY + dy + Math.sin(-tilt) * len * 0.5);
-    c.stroke();
-  }
-
-  // 画面上部のうっすらしたガラス映り込み（控えめ）
-  const gloss = c.createLinearGradient(0, 10, 0, 74);
-  gloss.addColorStop(0, 'rgba(255, 252, 240, 0.09)');
-  gloss.addColorStop(1, 'rgba(255, 252, 240, 0)');
-  c.fillStyle = gloss;
-  c.fillRect(28, 14, w - 56, 56);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 export function getSharedTextures(): SharedTextures {
   if (!cachedTextures) {
     cachedTextures = {
@@ -843,8 +692,6 @@ export function getSharedTextures(): SharedTextures {
       solarPanel: buildSolarPanelSet(),
       insectWing: buildInsectWingTexture(),
       earthSurface: buildEarthTexture(),
-      rilFacePlayer: buildRilFaceTexture('player'),
-      rilFaceEnemy: buildRilFaceTexture('enemy'),
     };
   }
   return cachedTextures;

@@ -2401,12 +2401,12 @@ export class CustomPreview3D {
     this.canvas = canvas;
     this.screenOffsetX = options.screenOffsetX ?? 0;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x686a5e);
-    this.scene.fog = new THREE.FogExp2(0x7c7869, 0.013);
-    // 鳥山明作品風の乾いた砂地・青空ミリタリー格納庫スカイドーム
-    this.scene.add(buildAtmosphericSkyDome(0x465e70, 0x86958f, 0xcab693, 48));
+    this.scene.background = new THREE.Color(0x9c9684);
+    this.scene.fog = new THREE.FogExp2(0x9c9684, 0.024);
+    // 鳥山明作品風の乾いた砂地・青空ミリタリー格納庫スカイドーム（地平線が自然につながる広域設定）
+    this.scene.add(buildAtmosphericSkyDome(0x4b6478, 0x8b9a96, 0xbab098, 120));
 
-    this.camera = new THREE.PerspectiveCamera(36, 1.8, 0.2, 80);
+    this.camera = new THREE.PerspectiveCamera(35, 1.8, 0.2, 180);
     this.renderer = createSafeWebGLRenderer(canvas);
     if (this.renderer) {
       this.scene.environment = buildProceduralEnvironmentMap(this.renderer, 'showroom');
@@ -2538,9 +2538,9 @@ export class CustomPreview3D {
     }
 
     const deck = new THREE.Mesh(
-      new THREE.PlaneGeometry(42, 42),
+      new THREE.CircleGeometry(110, 64),
       new THREE.MeshStandardMaterial({
-        color: 0x908e81,
+        color: 0x949182,
         roughness: 0.9,
         metalness: 0.08,
         map: tex.hangarFloor.map ?? undefined,
@@ -2646,10 +2646,10 @@ export class CustomPreview3D {
 
     this.camera.position.set(
       Math.cos(this.userAngle) * horiz + shiftX,
-      1.85 + Math.sin(this.userPitch) * dist,
+      1.58 + Math.sin(this.userPitch) * dist,
       Math.sin(this.userAngle) * horiz + shiftZ,
     );
-    this.camera.lookAt(shiftX, 1.85, shiftZ);
+    this.camera.lookAt(shiftX, 1.58, shiftZ);
 
     if (this.renderer) {
       if (this.composer) {
