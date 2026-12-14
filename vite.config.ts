@@ -5,9 +5,10 @@ export default defineConfig(({ command }) => ({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ['three'],
-          tiles3d: ['3d-tiles-renderer'],
+        manualChunks(id) {
+          if (id.includes('/node_modules/three/')) {
+            return id.includes('three.core') ? 'geometry' : 'three';
+          }
         },
       },
     },

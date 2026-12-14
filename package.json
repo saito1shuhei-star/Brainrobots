@@ -1,21 +1,30 @@
 {
   "name": "brainrobots",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "portable": "tsc --noEmit && node tools/portable.mjs",
+    "bake": "node tools/bake.mjs && node tools/cards.mjs",
+    "preview": "vite preview",
+    "test": "tsx --test tests/*.test.ts",
+    "experiment": "tsx tools/experiment.ts",
+    "test:ui": "node tests/flow.mjs",
+    "check": "npm run build && npm test"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "esbuild": "^0.25.12",
+    "playwright-core": "^1.55.0",
+    "tsx": "^4.20.0",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
   },
   "dependencies": {
-    "3d-tiles-renderer": "^0.5.4",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "zod": "^4.6.7"
   }
 }

@@ -1,0 +1,58 @@
+const paths = {
+  back: '<path d="m13 5-7 7 7 7M6 12h14"/>',
+  left: '<path d="m15 5-7 7 7 7"/>',
+  right: '<path d="m9 5 7 7-7 7"/>',
+  close: '<path d="m5 5 14 14M19 5 5 19"/>',
+  plus: '<path d="M12 4v16M4 12h16"/>',
+  minus: '<path d="M4 12h16"/>',
+  music: '<path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/>',
+  sound: '<path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>',
+  mute: '<path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6-6 6"/>',
+  settings: '<path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h2m4 0h12"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="7" cy="18" r="2"/>',
+  help: '<circle cx="12" cy="12" r="9.5"/><path d="M8.9 9a3.2 3.2 0 1 1 4.9 2.7c-1.4.8-1.8 1.3-1.8 2.3m0 3v.2"/>',
+  trophy: '<path d="M6 3h12v5c0 4-3 7-6 7S6 12 6 8zM6 5H2v1c0 4 3 6 5 6m11-7h4v1c0 4-3 6-5 6m-5 3v4m-5 2h10"/><path d="m12 6 .7 1.6 1.8.2-1.4 1.3.4 1.9-1.5-1-1.5 1 .4-1.9-1.4-1.3 1.8-.2z" fill="currentColor" stroke="none"/>',
+  workshop: '<path d="M21 7a6 6 0 0 1-8 6L6 20a2.1 2.1 0 0 1-3-3l7-7a6 6 0 0 1 7-7l-4 4 1 3 3 1z"/>',
+  lab: '<path d="M8 3h8m-6 0v6l-6.5 9.2A1.8 1.8 0 0 0 5 21h14a1.8 1.8 0 0 0 1.5-2.8L14 9V3M7 14q2-2 5-.5t5-.5"/><circle cx="11" cy="17.5" r=".9" fill="currentColor"/>',
+  book: '<path d="M12 6Q9 3 2 4v15q6-1 10 2 4-3 10-2V4q-7-1-10 2zM12 6v15M5 8h3m8 0h3"/>',
+  mail: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 6 9 7 9-7"/>',
+  flag: '<path d="M5 21V4c4-4 8 4 15 0v10c-7 4-11-4-15 0"/>',
+  home: '<path d="m2 11 10-8 10 8m-17-2v11h5v-6h4v6h5V9"/>',
+  copy: '<path d="M4 16V3h12"/><rect x="8" y="7" width="12" height="14" rx="2"/>',
+  play: '<path d="M6 4v16l14-8z" fill="currentColor"/>',
+  pause: '<path d="M8 5v14m8-14v14" stroke-width="4"/>',
+  replay: '<path d="M3 11a9 9 0 1 1 2 7m-2-7V5m0 6h6"/><path d="M11 8v8l6-4z" fill="currentColor" stroke="none"/>',
+  check: '<path d="m4 12 5 5 11-11"/>',
+  wind: '<path d="M2 8h10a3 3 0 1 0-3-3M2 12h17a3 3 0 1 1-3 3M2 16h7a3 3 0 1 1-3 3"/>',
+  sun: '<circle cx="12" cy="12" r="4.7"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.5 4.5l2 2m11 11 2 2m-15 0 2-2m11-11 2-2"/>',
+  rain: '<path d="M6 15a4.5 4.5 0 0 1 .2-9A6 6 0 0 1 17 7a4 4 0 0 1 1 8M9 14l-2 6m7-6-2 6m6-2-1 3"/>',
+  port: '<path d="M4 18 2 11l10-3 10 3-2 7M6 9V5h12v4m-6-4V2m0 7v8M2 20q3-3 5 0 2.5-3 5 0 2.5-3 5 0 2-3 5 0"/>',
+  rotate: '<path d="M8 6c-3 .8-6 2.8-6 6 0 4 4 6 10 6s10-2 10-6c0-3-2.6-5-6-6M5 3l4 3-3 4M12 3v10"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/>',
+  camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>',
+  charge: '<path d="M14 2 4 14h7l-1 8 10-12h-7z"/>',
+  cold: '<path d="M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3M9 20l3-3 3 3"/>',
+  jump: '<path d="m4 15 8-9 8 9M4 21l8-9 8 9"/>',
+  brake: '<circle cx="12" cy="12" r="7"/><path d="M4 5Q-1 12 4 19M20 5q5 7 0 14M12 9v4m0 2v.2"/>',
+  lock: '<path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/><rect x="4" y="10" width="16" height="11" rx="2"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
+  upload: '<path d="M12 15V3M7 8l5-5 5 5M4 16v5h16v-5"/>',
+  chip: '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/><path d="M10 10h4v4h-4z"/>',
+  chart: '<path d="M3 3v18h18M6 15l4-5 4 3 7-8"/>',
+  robot: '<rect x="3" y="6" width="18" height="14" rx="5"/><path d="M12 2v4M8 12v2m8-2v2M1 11v4m22-4v4"/>',
+  duo: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1c0-7 14-7 14 0v1M16 5a3.4 3.4 0 0 1 0 6.6M18 14q4 1 4 6"/>',
+  note: '<path d="M5 3h14v18H5zM3 7h4m-4 5h4m-4 5h4m3-10h6m-6 4h6m-6 4h4"/>',
+  tape: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>',
+  pin: '<path d="M12 22c-2-2-8-7.8-8-13a8 8 0 1 1 16 0c0 5.2-6 11-8 13z"/><circle cx="12" cy="9" r="2.5"/>',
+  arrow: '<path d="M3 12h17m-7-7 7 7-7 7"/>',
+  up: '<path d="m5 14 7-7 7 7"/>',
+  down: '<path d="m5 10 7 7 7-7"/>',
+  external: '<path d="M12 5H4v15h15v-8M10 14 21 3m-7 0h7v7"/>',
+}
+export type Icon = keyof typeof paths
+export const icon = (name: Icon, css = '') => `<svg aria-hidden="true" class="ico ${css}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`
+export const tool = (action: string, label: string, image: Icon, extra = '') =>
+  `<button class="round-tool" data-action="${action}" title="${label}" aria-label="${label}" ${extra}>${icon(image)}</button>`
+export const heading = (small: string, big: string, exit = 'home', actions = '') =>
+  `<header class="bar">${tool(exit, '戻る', 'back')}<div><p class="kicker">${small}</p><h1>${big}</h1></div><div class="tools">${actions}</div></header>`
+export const fmtId = (id: number) => id ? 'M' + String(id).padStart(2, '0') : '標準制御'
+export const pad = (i: number) => String(i).padStart(2, '0')
