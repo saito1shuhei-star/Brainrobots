@@ -1,6 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bodyIds, cup, parts, spec, specKey, stock, venueIds, type Body, type Kit, type Slot } from '../src/engine/catalog'
+import {
+  bodyIds,
+  createRegistry,
+  cup,
+  defaultRegistry,
+  evaluateKit,
+  exportBuildShare,
+  importBuildShare,
+  SLOT_IDS,
+  spec,
+  specKey,
+  stock,
+  validateBuild,
+  validateModulePackInput,
+  venueIds,
+  type Body,
+  type Kit,
+} from '../src/engine/catalog'
 import { burst, canBoost, captureDistance, confine, contact, HZ, integrate, lock, LOCK_TICKS, MAX_HEIGHT, observe, PERIOD, propulsion, spawn, weather } from '../src/engine/dynamics'
 import { random } from '../src/engine/math'
 import { FIRST_TO, MATCH_SECONDS, Match, opponent, replayAt, type Ticket } from '../src/engine/match'
@@ -32,20 +49,32 @@ const run = (m:Match) => {
   return m
 }
 
-test('全108装備の能力値と仮想駆動計測が有限で、未使用区間の推定誤差が縮む',()=>{
+test('5スロット装備の能力値・仮想駆動計測・データ駆動パーツの整合性を検証',()=>{
   const keys = new Set<string>()
-  const ids=<K extends Slot>(k:K) => Object.keys(parts[k]) as Kit[K][]
-  for(const body of bodyIds) for(const motor of ids('motor')) for(const sensor of ids('sensor')) for(const pack of ids('pack')) {
-    const kit={ ...stock(body),motor,sensor,pack }
-    const s=spec(kit), measured=identify(s)
-    keys.add(specKey(kit))
-    assert.ok(Object.values(s).every(v=>typeof v==='string'||(v>0 && Number.isFinite(v))))
-    assert.equal(measured.measured.length,181)
-    assert.ok(measured.after.rmse < measured.before.rmse)
-    assert.ok(Math.abs(measured.lag / s.lag - 1.3)<0.1)
-    assert.ok(measured.gain>0.86 && measured.gain<0.94)
+  for (const body of bodyIds) {
+    const base = stock(body)
+    const ev = evaluateKit(base)
+    assert.ok(ev.valid)
+    assert.equal(ev.synergies.length, 0)
+    assert.equal(ev.behavior.windComp, 0)
+    keys.add(specKey(base))
+    for (const slot of SLOT_IDS) {
+      for (const part of defaultRegistry.partsBySlot[slot]) {
+        const kit: Kit = { ...base, slots: { ...base.slots, [slot]: part.id } }
+        const result = evaluateKit(kit)
+        keys.add(specKey(kit))
+        assert.ok(Object.values(result.spec).every(v => typeof v === 'string' || (v > 0 && Number.isFinite(v))))
+        if (result.valid) {
+          const measured = identify(result.spec)
+          assert.equal(measured.measured.length, 181)
+          assert.ok(measured.after.rmse < measured.before.rmse)
+          assert.ok(Math.abs(measured.lag / result.spec.lag - 1.3) < 0.1)
+          assert.ok(measured.gain > 0.86 && measured.gain < 0.94)
+        }
+      }
+    }
   }
-  assert.equal(keys.size,108)
+  assert.ok(keys.size > 60)
 })
 
 test('観測遅延は履歴を使う。風、観測誤差と筐体の倍率はシードで再現される',()=>{
@@ -188,7 +217,7 @@ test('手動・ふたり・再生用スナップショットと試合後の記�
   assert.equal(p.wins,0)
   assert.ok(recentLog(p)?.manual.length)
   assert.deepEqual(decode(JSON.stringify(p)),p)
-  p.lineup.hako.sensor='fusion'
+  p.lineup.hako.slots.head='fusion'
   assert.equal(recentLog(p),undefined)
 })
 
@@ -201,9 +230,9 @@ test('保存・復元、装備の一致、台帳からの復帰、壊れた入�
   assert.equal(active(p)?.id,id)
   current(p).paint='marine'
   assert.equal(active(p)?.id,id)
-  current(p).pack='fin'
+  current(p).slots.torso='fin'
   assert.equal(active(p),undefined)
-  current(p).pack='air'
+  current(p).slots.torso='air'
   assert.equal(active(p)?.id,id)
   assert.deepEqual(decode(JSON.stringify(p)),p)
   assert.equal(decode('{'),null)
@@ -250,7 +279,7 @@ test('機体・空中の灯標・接地点が追従カメラの範囲内に入�
 
 test('全6戦を勝ち抜き、再挑戦とふたり対戦では大会の記録を巻き戻さない',()=>{
   const p=freshProfile()
-  const kit={...stock('hako'),motor:'sprint',sensor:'event',pack:'fin'} as Kit
+  const kit: Kit = { ...stock('hako'), slots: { ...stock('hako').slots, legs: 'sprint', head: 'event', torso: 'fin' } }
   const trained=finish(study({...job,kit}))
   for(let i=0;i<cup.length;i++){
     let attempts=0
@@ -309,4 +338,182 @@ test('限界試験では欠測中に直前の指令を保持し、通常試験�
   assert.ok(a.points.some(pt=>pt.ax!==0))
   assert.notDeepEqual(a.goal,trial(spec(job.kit),candidate.network,'pier',job.examSeed,0).goal)
   assert.deepEqual(b,drive(1))
+})
+
+test('コスト上限・相性・機体適合・前提タグ・併用禁止・重量のバリデーションを検証', () => {
+  const overCost: Kit = {
+    body: 'tsubame',
+    paint: 'marine',
+    slots: { head: 'fusion', torso: 'fin', arms: 'capacitor-rail', legs: 'sprint', core: 'overdrive-core' },
+  }
+  const resCost = validateBuild(overCost)
+  assert.equal(resCost.valid, false)
+  assert.ok(resCost.errors.some(e => e.code === 'cost_exceeded'))
+
+  const badBody: Kit = { ...stock('tsubame'), slots: { ...stock('tsubame').slots, arms: 'dock-bumper' } }
+  const resBody = validateBuild(badBody)
+  assert.equal(resBody.valid, false)
+  assert.ok(resBody.errors.some(e => e.code === 'body_incompatible'))
+
+  const conflict: Kit = {
+    ...stock('hako'),
+    slots: { ...stock('hako').slots, torso: 'foil', core: 'overdrive-core' },
+  }
+  const resConflict = validateBuild(conflict)
+  assert.equal(resConflict.valid, false)
+  assert.ok(resConflict.errors.some(e => e.code === 'part_conflict'))
+  assert.ok(resConflict.errors.some(e => e.code === 'missing_required_tag'))
+
+  const aeroKit: Kit = {
+    body: 'tsubame',
+    paint: 'marine',
+    slots: { head: 'vane-array', torso: 'shroud-cell', arms: 'gyro-fin', legs: 'coast', core: 'wind-core' },
+  }
+  const resAero = validateBuild(aeroKit)
+  assert.equal(resAero.valid, true)
+  assert.ok(resAero.synergies.some(s => s.id === 'aero-trim'))
+  assert.equal(resAero.behavior.windComp, 1)
+  assert.ok(resAero.spec.area < spec(stock('tsubame')).area)
+
+  const precisionKit: Kit = {
+    body: 'hako',
+    paint: 'vermilion',
+    slots: { head: 'fusion', torso: 'air', arms: 'brake-anchor', legs: 'coast', core: 'wind-core' },
+  }
+  const resPrecision = validateBuild(precisionKit)
+  assert.equal(resPrecision.valid, true)
+  assert.ok(resPrecision.synergies.some(s => s.id === 'wet-precision'))
+
+  const heavyPack = validateModulePackInput({
+    format: 'brainrobots-modules',
+    schemaVersion: 1,
+    parts: [
+      { id: 'ballast-torso', slot: 'torso', name: '超重錘', note: '重量試験', cost: 1, mass: 40, tags: [], stats: {} },
+      { id: 'ballast-legs', slot: 'legs', name: '重脚', note: '重量試験', cost: 1, mass: 40, tags: [], stats: {} },
+    ],
+  })
+  assert.equal(heavyPack.ok, true)
+  if (heavyPack.ok) {
+    const heavyReg = createRegistry({ parts: heavyPack.value.parts, synergies: [] })
+    const overMass: Kit = { ...stock('tsubame'), slots: { ...stock('tsubame').slots, torso: 'ballast-torso', legs: 'ballast-legs' } }
+    const resMass = validateBuild(overMass, heavyReg)
+    assert.equal(resMass.valid, false)
+    assert.ok(resMass.errors.some(e => e.code === 'mass_out_of_range'))
+  }
+})
+
+test('行動ルール補正（風補償コア）と二次物理パラメータが制御と試合に反映される', () => {
+  const baseSpec = spec(stock('hako'))
+  const obs = { dx: 0.4, dz: 0, vx: 0, vz: 0, ax: 0, az: 0, wx: 5, wz: 0, delay: 0.1, accel: 10, speed: 6.6, lag: 0.1 }
+  const windKit: Kit = { ...stock('hako'), slots: { ...stock('hako').slots, head: 'vane-array', core: 'wind-core' } }
+  const windEval = evaluateKit(windKit)
+  assert.ok(windEval.valid)
+  const stockCmd = command(null, obs)
+  const windCmd = command(null, obs, windEval.behavior)
+  assert.ok(windCmd.x < stockCmd.x)
+
+  const anchorKit: Kit = { ...stock('hako'), slots: { ...stock('hako').slots, arms: 'brake-anchor' } }
+  const anchorSpec = spec(anchorKit)
+  assert.ok(anchorSpec.brakeRate > baseSpec.brakeRate)
+  assert.ok(anchorSpec.stability > baseSpec.stability)
+})
+
+test('JSONモジュール定義の検証・エラー検出・コード変更なし追加・ビルド共有・旧セーブ移行', () => {
+  const invalidJson = validateModulePackInput('{bad')
+  assert.equal(invalidJson.ok, false)
+  if (!invalidJson.ok) assert.equal(invalidJson.errors[0].code, 'invalid_json')
+
+  const invalidFields = validateModulePackInput({
+    format: 'brainrobots-modules',
+    schemaVersion: 1,
+    parts: [
+      { id: 'BAD ID', slot: 'head', name: '', note: 'x', cost: 99, mass: 100, stats: { driveMul: 9 } },
+    ],
+  })
+  assert.equal(invalidFields.ok, false)
+  if (!invalidFields.ok) assert.ok(invalidFields.errors.length >= 4)
+
+  const builtinDup = validateModulePackInput({
+    format: 'brainrobots-modules',
+    schemaVersion: 1,
+    parts: [
+      { id: 'stereo', slot: 'head', name: '重複テスト', note: '重複', cost: 1, mass: 0, tags: [], stats: {} },
+    ],
+  })
+  assert.equal(builtinDup.ok, false)
+  if (!builtinDup.ok) assert.equal(builtinDup.errors[0].code, 'duplicate_builtin_id')
+
+  const customPack = validateModulePackInput({
+    format: 'brainrobots-modules',
+    schemaVersion: 1,
+    packName: '試験パック',
+    parts: [
+      {
+        id: 'custom-pulse-core',
+        slot: 'core',
+        name: '試験パルスコア',
+        note: '自作モジュール試験用コア',
+        cost: 4,
+        mass: 1,
+        tags: ['aero', 'eco'],
+        stats: { lagMul: 0.9, powerMul: 0.92 },
+        behavior: { factoryGain: 1.1, windComp: 0.4 },
+      },
+    ],
+  })
+  assert.equal(customPack.ok, true)
+  if (!customPack.ok) return
+
+  const customModules = { parts: customPack.value.parts, synergies: customPack.value.synergies }
+  const customReg = createRegistry(customModules)
+  const customKit: Kit = { ...stock('hako'), slots: { ...stock('hako').slots, core: 'custom-pulse-core' } }
+  const customEval = evaluateKit(customKit, customReg)
+  assert.equal(customEval.valid, true)
+  assert.ok(customEval.spec.lag < spec(stock('hako')).lag)
+
+  // Worker 経由と同じ customModules 付き StudyJob・Match が動作すること
+  const customStudy = finish(study({ ...lesson('hako'), kit: customKit, customModules }))
+  assert.ok(customStudy.candidate.total.success >= 45)
+  const customMatch = run(new Match({
+    ...ticket(0, 4242, 'hako'),
+    kit: customKit,
+    customModules,
+  }))
+  assert.ok(customMatch.done)
+
+  // ビルド共有エクスポート/インポート（自作モジュール自動同梱）
+  const share = exportBuildShare('カスタム試験機', customKit, customReg, '凪浦テスト')
+  assert.equal(share.embeddedModules?.parts.length, 1)
+  const imported = importBuildShare(JSON.stringify(share), defaultRegistry)
+  assert.equal(imported.ok, true)
+  if (imported.ok) {
+    assert.deepEqual(imported.value.kit, customKit)
+    assert.equal(imported.value.newCustomModules.parts.length, 1)
+  }
+
+  // 不正なビルド共有の拒否
+  const badShare = importBuildShare(JSON.stringify({ ...share, kit: { ...customKit, slots: { ...customKit.slots, arms: 'dock-bumper' }, body: 'tsubame' } }), defaultRegistry)
+  assert.equal(badShare.ok, false)
+
+  // 旧3スロット形式 (motor/sensor/pack) のセーブデータ自動移行と不正データ拒否
+  const legacyProfile = {
+    ...freshProfile(),
+    lineup: {
+      hako: { body: 'hako', paint: 'vermilion', motor: 'sprint', sensor: 'event', pack: 'fin' },
+      mugi: { body: 'mugi', paint: 'honey', motor: 'coast', sensor: 'stereo', pack: 'air' },
+      tagane: { body: 'tagane', paint: 'sage', motor: 'torque', sensor: 'fusion', pack: 'air' },
+      tsubame: { body: 'tsubame', paint: 'marine', motor: 'coast', sensor: 'stereo', pack: 'foil' },
+    },
+  }
+  const migrated = decode(JSON.stringify(legacyProfile))
+  assert.ok(migrated !== null)
+  assert.equal(migrated?.lineup.hako.slots.legs, 'sprint')
+  assert.equal(migrated?.lineup.hako.slots.head, 'event')
+  assert.equal(migrated?.lineup.hako.slots.torso, 'fin')
+  assert.equal(migrated?.lineup.hako.slots.arms, 'standard-arm')
+  assert.equal(migrated?.lineup.hako.slots.core, 'standard-core')
+
+  const corrupted = { ...freshProfile() }
+  corrupted.lineup.hako.slots.head = 'unknown-part'
+  assert.equal(decode(JSON.stringify(corrupted)), null)
 })

@@ -1,13 +1,14 @@
-import { bodies, parts, spec, venueIds, venues, type Kit } from '../engine/catalog'
+import { bodies, defaultRegistry, SLOT_IDS, spec, venueIds, venues, type Kit, type ModuleRegistry } from '../engine/catalog'
 import { mean } from '../engine/math'
 import { sizeOf, type Curve, type TrainOptions } from '../engine/policy'
 import { generations, identify, lanes, objectives, pairs, type collect, type DataOptions, type Practice, type RecordSet } from '../engine/study'
-import { active, current, recentLog, type Profile } from '../profile'
+import { active, current, recentLog, registryOf, type Profile } from '../profile'
 import { blue, ink, lossPlot, networkMap, orange, plot } from './charts'
 import { fmtId, icon, pad } from './icons'
 import { asset } from '../assets'
 
-export const partsName = (k:Kit) => [parts.motor[k.motor].name,parts.sensor[k.sensor].name,parts.pack[k.pack].name].join(' ・ ')
+export const partsName = (k: Kit, reg: ModuleRegistry = defaultRegistry) =>
+  SLOT_IDS.map(slot => reg.partsById.get(k.slots[slot])?.name ?? k.slots[slot]).join(' ・ ')
 export const machineImage = (k:Kit) => asset('machines/'+k.body+'-'+k.paint+'.webp')
 export type Collection = ReturnType<typeof collect>
 
@@ -16,7 +17,7 @@ export function experimentHeader(p: Profile) {
   return `<div class="specimen">
     <img src="${machineImage(k)}" alt="">
     <div><small>${bodies[k.body].serial}　/　${fmtId(active(p)?.id ?? 0)}</small><b>${bodies[k.body].name}</b></div>
-    <span>${partsName(k)}</span>
+    <span>${partsName(k, registryOf(p))}</span>
     <button data-action="workshop" class="link">${icon('workshop')}整備</button></div>`
 }
 
@@ -31,8 +32,8 @@ function toggle(action:string,title:string,desc:string,checked:boolean,disabled=
     <span><b>${title}</b><small>${desc}</small></span><i></i></button>`
 }
 
-export function testStand(kit:Kit) {
-  const machine = spec(kit), data = identify(machine)
+export function testStand(kit: Kit, reg: ModuleRegistry = defaultRegistry) {
+  const machine = spec(kit, reg), data = identify(machine)
   return `<p>信号を切り替えて駆動の応答を3秒間計測しました。最初の2秒で機体の個体差を推定し、残り1秒で予測のずれを調べています。</p>
     ${plot([
       { name:'設計値', color:ink, values:data.before.pred, dash:true },

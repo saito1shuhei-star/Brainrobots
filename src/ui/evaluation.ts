@@ -1,8 +1,8 @@
-import { bodies, specKey, venueIds, venues } from '../engine/catalog'
+import { bodies, specKey, venueIds, venues, type CustomModules } from '../engine/catalog'
 import { Match } from '../engine/match'
 import type { Policy } from '../engine/policy'
 import { checkIds, checks, objectives, REPEATS, type Check, type Exam, type Score, type Trace } from '../engine/study'
-import { active, ARCHIVE_SIZE, current, type ModelRecord, type Profile } from '../profile'
+import { active, ARCHIVE_SIZE, current, registryOf, type ModelRecord, type Profile } from '../profile'
 import { comparePlot, metrics, type Metric } from './charts'
 import { fmtId, icon, pad } from './icons'
 import { machineImage, partsName } from './labPanels'
@@ -106,6 +106,7 @@ export function totalView(review:Review) {
 
 export function registry(p:Profile) {
   const here = current(p)
+  const reg = registryOf(p)
   return `<section class="lab-controls">
     <div class="panel-head"><h2>配備台帳</h2><span>${p.models.length} / ${ARCHIVE_SIZE}</span></div>
     <p>${bodies[p.body].name}　/　搭載中　<b>${fmtId(active(p)?.id ?? 0)}</b></p>
@@ -117,7 +118,7 @@ export function registry(p:Profile) {
       const { kit, config, set } = m.job, candidate=m.result.candidate.total
       return `<article class="record"><div class="record-head">
         <img src="${machineImage(kit)}" alt=""><div><h3>${fmtId(m.id)}　${bodies[kit.body].name}</h3>
-        <small>${partsName(kit)}</small></div>
+        <small>${partsName(kit, reg)}</small></div>
         ${p.deployed[kit.body]===m.id?`<b>${active(p,p.lineup[kit.body])?.id===m.id?'搭載中':'装備待ち'}</b>`:''}
       </div>
       <p>獲得 ${candidate.success} / ${candidate.n}　平均 ${candidate.time.toFixed(2)} 秒</p>
@@ -131,7 +132,7 @@ export function registry(p:Profile) {
   </section>`
 }
 
-export function duel(m: ModelRecord, review:Review) {
+export function duel(m: ModelRecord, review:Review, customModules?: CustomModules) {
   const {kit} = m.job
   const {seed,baseline}=review
   const candidate = m.result.network
@@ -141,7 +142,7 @@ export function duel(m: ModelRecord, review:Review) {
     for (let j=0;j<3;j++) {
       for (const flip of [0,1]) {
         const match = new Match({ kit, opponent:kit, policy: flip?baseline:candidate, opponentPolicy:flip?candidate:baseline,
-          rival:0, seed:seed+394*i+61*j, mode:'duo', venue })
+          rival:0, seed:seed+394*i+61*j, mode:'duo', venue, customModules })
         while (!match.done) match.step()
         left += match.score[1-flip]; right += match.score[flip]
         if (match.winner!==null) { if (match.winner===flip) wins++; else losses++ }

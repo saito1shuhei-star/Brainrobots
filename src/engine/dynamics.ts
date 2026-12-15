@@ -1,4 +1,4 @@
-import { venues, type Spec, type Venue } from './catalog'
+import { DEFAULT_BEHAVIOR, venues, type BehaviorProfile, type Spec, type Venue } from './catalog'
 import { clamp, lerp, limit, random, saturate, type Planar, type Position } from './math'
 
 export const HZ = 60
@@ -40,6 +40,7 @@ export interface Pose extends Position {
 
 export interface Rig extends Pose {
   spec: Spec
+  behavior: BehaviorProfile
   heat: number
   used: number
   charge: number
@@ -56,9 +57,9 @@ export interface Rig extends Pose {
   lastPower: number
 }
 
-export function spawn(spec: Spec, p: Position, heading = 0): Rig {
+export function spawn(spec: Spec, p: Position, heading = 0, behavior: BehaviorProfile = DEFAULT_BEHAVIOR): Rig {
   return {
-    spec, ...p, heading, vx: 0, vz: 0, vy: 0, ax: 0, az: 0, heat: 28, used: 0, charge: 1,
+    spec, behavior, ...p, heading, vx: 0, vz: 0, vy: 0, ax: 0, az: 0, heat: 28, used: 0, charge: 1,
     boost: 0, cooldown: 0, steer: { x: 0, z: 0 }, height: p.y, history: [], lock: 0,
     path: 0, watt: spec.idle, touch: 0, lastPower: 1,
   }
@@ -126,7 +127,7 @@ export function integrate(s: Rig, w: Weather, tick: number) {
   const { spec } = s
   const power = propulsion(s)
   const boost = s.boost > 0
-  const reach = spec.accel * traction(w, s.y) * w.gain * power * (boost ? 1.95 : 1)
+  const reach = spec.accel * traction(w, s.y) * w.gain * power * (boost ? spec.boostPower : 1)
   const response = 1 - Math.exp(-DT / (spec.lag * w.response))
   s.ax += (reach * s.steer.x - s.ax) * response
   s.az += (reach * s.steer.z - s.az) * response
@@ -157,7 +158,7 @@ export function integrate(s: Rig, w: Weather, tick: number) {
   s.lastPower = power
   s.boost = Math.max(0, s.boost - DT)
   s.cooldown = Math.max(0, s.cooldown - DT)
-  s.charge = saturate(s.charge + DT * (exertion < 0.43 ? 0.134 : 0.072))
+  s.charge = saturate(s.charge + DT * (exertion < 0.43 ? 0.134 : 0.072) * spec.chargeRate)
   s.touch = Math.max(0, s.touch - DT)
 }
 
@@ -179,7 +180,8 @@ export function contact(a: Rig, b: Rig) {
   const span = 1.70 * Math.sqrt(1 - saturate(Math.abs(b.y - a.y) / 1.76) ** 2)
   if (distance >= span) return false
   const nx = distance > 0 ? dx / distance : 1, nz = distance > 0 ? dz / distance : 0
-  const share = b.spec.mass / (a.spec.mass + b.spec.mass)
+  const massA = a.spec.mass * a.spec.stability, massB = b.spec.mass * b.spec.stability
+  const share = massB / (massA + massB)
   const shift = span - distance
   a.x -= nx * shift * share
   a.z -= nz * shift * share

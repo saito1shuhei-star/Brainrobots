@@ -1,3 +1,4 @@
+import { DEFAULT_BEHAVIOR, type BehaviorProfile } from './catalog'
 import type { Observation } from './dynamics'
 import { clamp, limit, random, unit, type Planar } from './math'
 
@@ -16,8 +17,20 @@ export interface Lesson { train: Row[]; valid: Row[] }
 export const sizeOf = (width: number) => (N + 2) * width + 1
 
 // A cautious factory controller. Learnt policies replace this whole planar command.
-export function factory(o: Observation): Planar {
-  return limit((2.25 * o.dx - o.vx) * 0.235, (2.25 * o.dz - o.vz) * 0.235, 0.68)
+export function factory(o: Observation, behavior: BehaviorProfile = DEFAULT_BEHAVIOR): Planar {
+  if (
+    behavior.factoryGain === 1 &&
+    behavior.factoryCap === 0.68 &&
+    behavior.windComp === 0 &&
+    behavior.brakeMargin === 1
+  ) {
+    return limit((2.25 * o.dx - o.vx) * 0.235, (2.25 * o.dz - o.vz) * 0.235, 0.68)
+  }
+  const gain = 0.235 * behavior.factoryGain
+  const brake = 2.25 / behavior.brakeMargin
+  const compX = behavior.windComp * (-o.wx / Math.max(1, o.accel))
+  const compZ = behavior.windComp * (-o.wz / Math.max(1, o.accel))
+  return limit((brake * o.dx - o.vx) * gain + compX, (brake * o.dz - o.vz) * gain + compZ, behavior.factoryCap)
 }
 
 // Demonstrator: compensate the measured delay, then brake according to stopping distance.
@@ -69,8 +82,8 @@ export function predict(net: Network, input: number[]) {
   return (forward(net, input) - forward(net, input, undefined, -1)) * 0.5
 }
 
-export function command(net: Policy, o: Observation): Planar {
-  if (!net) return factory(o)
+export function command(net: Policy, o: Observation, behavior: BehaviorProfile = DEFAULT_BEHAVIOR): Planar {
+  if (!net) return factory(o, behavior)
   return limit(predict(net, features(o, 'x')), predict(net, features(o, 'z')))
 }
 

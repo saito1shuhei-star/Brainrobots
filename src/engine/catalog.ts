@@ -1,72 +1,79 @@
-export const bodies = {
-  hako: {
-    name: 'ハコ', kind: '二足郵便機', serial: 'NK-07', paint: 'vermilion',
-    note: '島の階段を上り、手紙を届ける。荷台の片隅には、配れなかった絵はがきが一枚。',
-    tip: '扱いやすい標準機。着地の直前に加速すると、次の灯標まで一気に走れる。',
-    mass: 82, drive: 1090, speed: 6.6, lift: 5.2, drag: 0.37, lag: 0.105, watt: 1520,
-  },
-  mugi: {
-    name: 'ムギ', kind: '四足牧羊機', serial: 'NK-12', paint: 'honey',
-    note: '丘の羊を連れ戻すのが本業。競技の笛を聞くと、一度だけ後ろを振り向く。',
-    tip: '最高速に優れる。速いぶん、濡れた床での止まり方を教えたい。',
-    mass: 61, drive: 885, speed: 7.9, lift: 4.5, drag: 0.31, lag: 0.13, watt: 1390,
-  },
-  tagane: {
-    name: 'タガネ', kind: '六脚船底点検機', serial: 'NK-36', paint: 'sage',
-    note: '干潮のうちに船の腹を点検する。鉄板の下の気泡を、六本の脚で聴き分ける。',
-    tip: '接触に強く、制動距離が短い。軽い相手には灯標の真ん中を譲らない。',
-    mass: 114, drive: 1850, speed: 5.85, lift: 3.8, drag: 0.52, lag: 0.078, watt: 1840,
-  },
-  tsubame: {
-    name: 'ツバメ', kind: '有翼測風機', serial: 'NK-21', paint: 'marine',
-    note: '夜明け前、港を一周して風を測る。帰ってくるころには朝市のテントが開く。',
-    tip: '上下移動が速い。横風に流されやすいので、風の違う実演を混ぜてみよう。',
-    mass: 49, drive: 750, speed: 7.25, lift: 7.2, drag: 0.325, lag: 0.095, watt: 1280,
-  },
-} as const
-export type Body = keyof typeof bodies
-export const bodyIds = Object.keys(bodies) as Body[]
-export const paints = {
-  vermilion: ['郵便朱', '#ce4b2f'], marine: ['船底藍', '#287195'],
-  honey: ['麦の黄', '#e9a42c'], sage: ['若竹', '#729677'],
-} as const
-export type Paint = keyof typeof paints
+import {
+  cloneKit,
+  defaultRegistry,
+  evaluateKit,
+  SLOT_IDS,
+  type Body,
+  type Kit,
+  type ModuleRegistry,
+  type Spec,
+} from './modules'
 
-export const parts = {
-  motor: {
-    coast: { name: '巡航巻き', note: '発熱を抑え、長いラリーに備える。', mass: 0, drive: 1, power: 1, speed: 1 },
-    sprint: { name: '速達巻き', note: '立ち上がりが速い。連続加速で熱を持つ。', mass: 4, drive: 1.27, power: 1.38, speed: 1.12 },
-    torque: { name: '荷役巻き', note: '速度を抑え、短い区間で力を出す。', mass: 8, drive: 1.46, power: 1.1, speed: 0.86 },
-  },
-  sensor: {
-    stereo: { name: '二眼カメラ', note: '軽い標準仕様。奥行きを左右の像から読む。', mass: 0, delay: 2, noise: 0.036, power: 17 },
-    event: { name: 'イベント視覚', note: '明るさの変化を拾う。応答が速く、静止時は揺らぐ。', mass: 1, delay: 1, noise: 0.084, power: 29 },
-    fusion: { name: '測距・慣性融合', note: 'ばらつきは小さいが、統合に時間がかかる。', mass: 3, delay: 3, noise: 0.012, power: 42 },
-  },
-  pack: {
-    air: { name: '空冷電池', note: '標準の整備性と放熱。', mass: 0, cool: 1, capacity: 1 },
-    fin: { name: '放熱ジャケット', note: '厚い冷却板で熱を逃がす。押し合いにも強い。', mass: 9, cool: 1.65, capacity: 0.88 },
-    foil: { name: '軽量セル', note: '軽さを優先した短距離仕様。熱と残量に注意。', mass: -7, cool: 0.78, capacity: 0.72 },
-  },
-} as const
-export type Kit = { body: Body; paint: Paint } & { -readonly [K in keyof typeof parts]: keyof typeof parts[K] }
-export type Slot = keyof typeof parts
-export const slotLabels = { motor: '駆動系', sensor: '知覚系', pack: '電源系' }
-export const stock = (body: Body): Kit => ({
-  body, paint: bodies[body].paint, motor: 'coast', sensor: 'stereo', pack: 'air',
-})
-export const specKey = (k: Kit) => [k.body, k.motor, k.sensor, k.pack].join('.')
-export function spec(kit: Kit) {
-  const base = bodies[kit.body], motor = parts.motor[kit.motor], sensor = parts.sensor[kit.sensor], pack = parts.pack[kit.pack]
-  const mass = base.mass + motor.mass + sensor.mass + pack.mass
-  return {
-    id: specKey(kit), mass, accel: base.drive * motor.drive / mass, speed: base.speed * motor.speed,
-    lag: base.lag * mass / base.mass, drag: base.drag, lift: base.lift * Math.sqrt(base.mass / mass),
-    delay: sensor.delay, noise: sensor.noise, area: kit.body === 'tsubame' ? 1.5 : 1,
-    watt: motor.power * base.watt, idle: sensor.power + 65, cooling: pack.cool, capacity: 20 * pack.capacity,
-  }
+export {
+  bodies,
+  bodyIds,
+  paints,
+  SLOT_IDS,
+  slotLabels,
+  defaultRegistry,
+  createRegistry,
+  validateBuild,
+  evaluateKit,
+  previewInstall,
+  behaviorOf,
+  validateModulePackInput,
+  exportBuildShare,
+  importBuildShare,
+  sampleModulePackTemplate,
+  normalizeKit,
+  cloneKit,
+  DEFAULT_BEHAVIOR,
+  kitSchema,
+  savedBuildSchema,
+  customModulesSchema,
+  buildShareSchema,
+  modulePartSchema,
+  synergySchema,
+  modulePackSchema,
+  type Body,
+  type BodyDef,
+  type Paint,
+  type Slot,
+  type SlotMeta,
+  type Kit,
+  type Spec,
+  type BehaviorProfile,
+  type StatModifiers,
+  type BehaviorModifiers,
+  type ModulePartDef,
+  type RegisteredPart,
+  type SynergyDef,
+  type RegisteredSynergy,
+  type ModuleRegistry,
+  type ModulePack,
+  type CustomModules,
+  type BuildEvaluation,
+  type ValidationIssue,
+  type ValidationResult,
+  type SavedBuild,
+  type BuildShare,
+  type ImportedBuild,
+} from './modules'
+
+export const stock = (body: Body, registry: ModuleRegistry = defaultRegistry): Kit => {
+  const def = registry.bodies[body]
+  return cloneKit({
+    body,
+    paint: def.paint,
+    slots: { ...def.stock },
+  })
 }
-export type Spec = ReturnType<typeof spec>
+
+export const specKey = (k: Kit) => [k.body, ...SLOT_IDS.map(slot => k.slots[slot])].join('.')
+
+export function spec(kit: Kit, registry: ModuleRegistry = defaultRegistry): Spec {
+  return evaluateKit(kit, registry).spec
+}
 
 export const venues = {
   pier: { name: '潮見桟橋', weather: '晴れ', wind: 1.8, grip: 1, temp: 25, noise: 1, lag: 0, tip: '風の穏やかな木曜の朝。短い加速で先手を取ろう。' },

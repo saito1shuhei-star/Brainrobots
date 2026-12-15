@@ -1,4 +1,7 @@
-import { spec, venueIds, type Kit, type Spec, type Venue } from './catalog'
+import {
+  createRegistry, DEFAULT_BEHAVIOR, evaluateKit, venueIds,
+  type BehaviorProfile, type CustomModules, type Kit, type Spec, type Venue,
+} from './catalog'
 import {
   captureDistance, confine, DT, HZ, integrate, lock, observe, spawn, STRIDE, weather,
   type Observation, type Rig, type Weather,
@@ -57,6 +60,7 @@ export interface StudyJob {
   config: TrainOptions
   baseline: Policy
   examSeed: number
+  customModules?: CustomModules
 }
 
 export const defaultData = (): DataOptions => ({
@@ -119,6 +123,7 @@ function layout(seed: number) {
 
 interface Episode {
   machine: Spec
+  behavior?: BehaviorProfile
   w: Weather
   seed: number
   net: Policy
@@ -128,9 +133,9 @@ interface Episode {
   loss?: number
 }
 
-function simulate({ machine, w, seed, net, teaching, onSample, trace, loss=0 }: Episode): Trace {
+function simulate({ machine, behavior = DEFAULT_BEHAVIOR, w, seed, net, teaching, onSample, trace, loss=0 }: Episode): Trace {
   // Do not reuse the weather generator's first draw for the starting direction.
-  const start = layout(seed ^ 0x18c73f), s = spawn(machine, start.from), goal = start.goal
+  const start = layout(seed ^ 0x18c73f), s = spawn(machine, start.from, 0, behavior), goal = start.goal
   s.vx = start.vx; s.vz = start.vz
   const r = random(seed ^ 0xb5ab)
   const delivery = random(seed ^ 0x42d86)
@@ -146,7 +151,7 @@ function simulate({ machine, w, seed, net, teaching, onSample, trace, loss=0 }: 
     if (i % STRIDE === 0) {
       const o = observe(s, goal, w, i, r)
       // On an absent packet, keep the last planar command. The sensor still captures on schedule.
-      if (!loss || delivery()>=loss) s.steer = teaching ? teacher(o, teaching) : command(net, o)
+      if (!loss || delivery()>=loss) s.steer = teaching ? teacher(o, teaching) : command(net, o, behavior)
       s.height = goal.y
       onSample?.(o, s)
     }
@@ -203,13 +208,21 @@ export function collect(machine: Spec, set: RecordSet) {
   return { lesson, demos, counts }
 }
 
-export function trial(machine: Spec, net: Policy, condition: Check, examSeed: number, run: number, trace = true) {
+export function trial(
+  machine: Spec,
+  net: Policy,
+  condition: Check,
+  examSeed: number,
+  run: number,
+  trace = true,
+  behavior: BehaviorProfile = DEFAULT_BEHAVIOR,
+) {
   // Bit 30 separates exam layouts from all teaching layouts, even on retest.
   const seed = ((examSeed + 3571 * run) & 0x3fffffff) | 0x40000000
   const w = weather(condition === 'delay' ? 'pier' : condition === 'storm' ? 'yard' : condition, seed)
   if (condition === 'delay') w.delay += 3
   if (condition === 'storm') { w.grip = 0.54; w.wind = 12; w.delay += 1; w.noise = 2.3 }
-  return simulate({ machine, w, seed, net, trace })
+  return simulate({ machine, behavior, w, seed, net, trace })
 }
 
 export const grips=[1,0.88,0.76,0.64,0.52] as const
@@ -220,13 +233,21 @@ export interface Challenge {
   grip: number
   delay: number
 }
-export function challenge(machine:Spec, net:Policy, condition:Challenge, examSeed:number, run:number, trace=false) {
+export function challenge(
+  machine:Spec,
+  net:Policy,
+  condition:Challenge,
+  examSeed:number,
+  run:number,
+  trace=false,
+  behavior: BehaviorProfile = DEFAULT_BEHAVIOR,
+) {
   const seed=((examSeed+3571*run)&0x3fffffff) | 0x80000000
   const w=weather('pier',seed)
   w.wind=condition.wind
   w.grip=condition.grip
   w.delay=condition.delay
-  return simulate({machine,w,seed,net,trace,loss:condition.loss})
+  return simulate({machine,behavior,w,seed,net,trace,loss:condition.loss})
 }
 
 export function summarize(runs: Trace[]) {
@@ -240,10 +261,10 @@ export function summarize(runs: Trace[]) {
 }
 export type Score = ReturnType<typeof summarize>
 
-export function examine(machine: Spec, net: Policy, examSeed: number) {
+export function examine(machine: Spec, net: Policy, examSeed: number, behavior: BehaviorProfile = DEFAULT_BEHAVIOR) {
   const all: Trace[] = [], by = {} as Record<Check, Score>
   for (const id of checkIds) {
-    const runs = Array.from({ length: REPEATS }, (_, i) => trial(machine, net, id, examSeed, i, false))
+    const runs = Array.from({ length: REPEATS }, (_, i) => trial(machine, net, id, examSeed, i, false, behavior))
     by[id] = summarize(runs)
     all.push(...runs)
   }
@@ -266,7 +287,13 @@ export const objectives = {
 
 // Elitist (1 + lambda) evolution strategy with mirrored Gaussian mutations.
 // These twelve tracks are part of TRAINING. They never enter the independent exam.
-export function* practice(machine:Spec, o:DataOptions, parent:Network, goal:Goal): Generator<Practice,Network> {
+export function* practice(
+  machine:Spec,
+  o:DataOptions,
+  parent:Network,
+  goal:Goal,
+  behavior: BehaviorProfile = DEFAULT_BEHAVIOR,
+): Generator<Practice,Network> {
   const r=random(o.seed ^ 0x3f46), model=o.calibrated ? identify(machine) : undefined
   const fit=model?{gain:model.gain,response:model.lag/machine.lag}:undefined
   const tracks=Array.from({length:lanes},(_,i)=>{
@@ -274,7 +301,7 @@ export function* practice(machine:Spec, o:DataOptions, parent:Network, goal:Goal
     return { seed, w:trainingWeather(o,seed,fit) }
   })
   function score(net:Network) {
-    const runs=tracks.map(({seed,w})=>simulate({seed,w,machine,net}))
+    const runs=tracks.map(({seed,w})=>simulate({seed,w,machine,behavior,net}))
     const {success,time,energy}=summarize(runs)
     const speed=mean(runs.map(t=>t.arrivalSpeed))
     const reward=mean(runs.map(t=>(t.success?8:0)-objectives[goal].penalty(t)-t.exits*0.6))
@@ -309,7 +336,9 @@ export interface StudyResult {
 }
 
 export function* study(job: StudyJob): Generator<Curve | Practice, StudyResult> {
-  const machine = spec(job.kit), { lesson } = collect(machine, job.set)
+  const reg = createRegistry(job.customModules)
+  const { spec: machine, behavior } = evaluateKit(job.kit, reg)
+  const { lesson } = collect(machine, job.set)
   const it = train(lesson, job.config, job.set.options.seed ^ 0x45332)
   const curve: Curve[] = []
   let next = it.next()
@@ -322,7 +351,7 @@ export function* study(job: StudyJob): Generator<Curve | Practice, StudyResult> 
   let network = next.value
   const refinement:Practice[]=[]
   if (job.config.search) {
-    const search=practice(machine,job.set.options,network,job.config.search)
+    const search=practice(machine,job.set.options,network,job.config.search,behavior)
     let generation=search.next()
     while (!generation.done) {
       refinement.push(generation.value)
@@ -334,8 +363,8 @@ export function* study(job: StudyJob): Generator<Curve | Practice, StudyResult> 
   network.weights = network.weights.map(value => round(value, 9))
   return {
     ...(refinement.length?{refinement}:{}),
-    network, curve, base: examine(machine, job.baseline, job.examSeed),
-    candidate: examine(machine, network, job.examSeed),
+    network, curve, base: examine(machine, job.baseline, job.examSeed, behavior),
+    candidate: examine(machine, network, job.examSeed, behavior),
     sampleCount: lesson.train.length / 2, validCount: lesson.valid.length / 2,
   }
 }

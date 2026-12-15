@@ -1,6 +1,6 @@
-import { bodies, cup, letters, venueIds, venues, type Body, type Venue } from '../engine/catalog'
+import { bodies, cloneKit, cup, letters, validateBuild, venueIds, venues, type Body, type Venue } from '../engine/catalog'
 import { FIRST_TO, MATCH_SECONDS, opponent, type Mode } from '../engine/match'
-import { active, current } from '../profile'
+import { active, current, registryOf } from '../profile'
 import { find, type App, type Screen } from './context'
 import { fmtId, heading, icon, pad, tool, type Icon } from './icons'
 import { bodyOptions } from './home'
@@ -71,12 +71,29 @@ export function lobbyScreen(app: App): Screen {
     act(action,btn) {
       const id = btn.dataset.id!
       if (action === 'start') {
-        const kit = { ...current(p) }
-        const peer = sel.mode === 'duo' ? { ...p.lineup[sel.second] } : opponent(sel.rival,kit)
+        const reg = registryOf(p)
+        const kit = cloneKit(current(p))
+        const check1 = validateBuild(kit, reg)
+        if (!check1.valid) {
+          app.notice('1Pの装備エラーを解消してください: ' + check1.errors[0].message)
+          return
+        }
+        const peer = sel.mode === 'duo' ? cloneKit(p.lineup[sel.second]) : opponent(sel.rival,kit)
+        if (sel.mode === 'duo') {
+          const check2 = validateBuild(peer, reg)
+          if (!check2.valid) {
+            app.notice('2Pの装備エラーを解消してください: ' + check2.errors[0].message)
+            return
+          }
+        }
         if (peer.paint === kit.paint) peer.paint = kit.paint === 'marine' ? 'vermilion' : 'marine'
+        const customModules = (p.customModules.parts.length || p.customModules.synergies.length)
+          ? structuredClone(p.customModules)
+          : undefined
         app.ticket = { kit, venue: sel.venue, rival: sel.rival, mode: sel.mode, opponent: peer,
           policy: active(p)?.result.network ?? null, opponentPolicy: active(p,peer)?.result.network ?? null,
-          seed: Math.floor(Math.random() * 1000000000) }
+          seed: Math.floor(Math.random() * 1000000000),
+          ...(customModules ? { customModules } : {}) }
         app.go('match')
         return
       }

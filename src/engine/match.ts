@@ -1,4 +1,4 @@
-import { cup, spec, stock, type Kit, type Venue } from './catalog'
+import { cloneKit, createRegistry, cup, evaluateKit, stock, type CustomModules, type Kit, type Venue } from './catalog'
 import {
   burst, captureDistance, confine, contact, DT, HZ, integrate, lock, MAX_HEIGHT, observe,
   spawn, STRIDE, weather, type Observation, type Rig,
@@ -21,6 +21,7 @@ export interface Ticket {
   seed: number
   policy: Policy
   opponentPolicy: Policy
+  customModules?: CustomModules
 }
 export type Side = 0 | 1
 export type Action = 'boost' | 'bump' | 'point' | 'rival' | 'jump' | 'ready'
@@ -37,10 +38,22 @@ export function opponent(index: number, kit: Kit) {
   const rival = cup[index]
   const loadout = stock(rival.body)
   loadout.paint = rival.paint !== kit.paint ? rival.paint : kit.paint === 'marine' ? 'vermilion' : 'marine'
-  if (index === 3) loadout.sensor = 'fusion'
-  if (index === 4) { loadout.pack = 'fin'; loadout.sensor = 'event' }
-  if (index === 5) loadout.sensor = 'event'
-  return loadout
+  if (index === 3) {
+    loadout.slots.head = 'fusion'
+    loadout.slots.arms = 'brake-anchor'
+  }
+  if (index === 4) {
+    loadout.slots.head = 'event'
+    loadout.slots.torso = 'shroud-cell'
+    loadout.slots.arms = 'gyro-fin'
+    loadout.slots.core = 'wind-core'
+  }
+  if (index === 5) {
+    loadout.slots.head = 'event'
+    loadout.slots.arms = 'capacitor-rail'
+    loadout.slots.core = 'overdrive-core'
+  }
+  return cloneKit(loadout)
 }
 
 export interface ReplayRig extends Position {
@@ -142,9 +155,12 @@ export class Match {
     this.senses = [random(ticket.seed + 71), random(ticket.seed + 138)]
     this.tactics = random(ticket.seed + 1257)
     this.field = weather(ticket.venue, ticket.seed)
+    const reg = createRegistry(ticket.customModules)
+    const home = evaluateKit(ticket.kit, reg)
+    const away = evaluateKit(ticket.opponent, reg)
     this.units = [
-      spawn(spec(ticket.kit), { x: -5.3, z: 1.85, y: 0 }, 2.48),
-      spawn(spec(ticket.opponent), { x: 5.3, z: 1.85, y: 0 }, -2.48),
+      spawn(home.spec, { x: -5.3, z: 1.85, y: 0 }, 2.48, home.behavior),
+      spawn(away.spec, { x: 5.3, z: 1.85, y: 0 }, -2.48, away.behavior),
     ]
     this.goal = nextLamp(this.lamps, { x: 0, z: 0, y: 0 }, 0)
     this.next = nextLamp(this.lamps, this.goal, 1)
@@ -195,7 +211,7 @@ export class Match {
     } else if (autoCpu) {
       s.steer = this.cpu(obs, s)
     } else {
-      s.steer = command(side === 0 ? this.ticket.policy : this.ticket.opponentPolicy, obs)
+      s.steer = command(side === 0 ? this.ticket.policy : this.ticket.opponentPolicy, obs, s.behavior)
     }
     if (c.waypoint) {
       this.aimTime[side] += STRIDE
@@ -240,7 +256,7 @@ export class Match {
     integrate(s, this.field, this.tick)
     // Holding the brake sacrifices charge to plant the feet or stabilize the fans.
     if (c.brake && s.charge > 0.015) {
-      const damp = Math.exp(-DT * 6.8)
+      const damp = Math.exp(-DT * s.spec.brakeRate)
       s.vx *= damp
       s.vz *= damp
       s.charge -= DT * 0.39

@@ -1,10 +1,10 @@
-import { bodies, spec, specKey, type Venue } from '../engine/catalog'
+import { bodies, cloneKit, evaluateKit, specKey, validateBuild, type Venue } from '../engine/catalog'
 import { inputs, type Curve, type Goal } from '../engine/policy'
 import {
   checkIds, collect, defaultData, defaultTraining, examine, REPEATS, study, trial,
   objectives, type Check, type DataOptions, type Practice, type RecordSet, type StudyJob, type StudyResult,
 } from '../engine/study'
-import { active, current, recentLog, recordStudy, type ModelRecord } from '../profile'
+import { active, current, recentLog, recordStudy, registryOf, type ModelRecord } from '../profile'
 import { comparePlot, lossPlot, networkMap, pathScope, plot, blue, type Metric } from './charts'
 import { EditLog } from './teaching'
 import { limits } from './limits'
@@ -37,7 +37,9 @@ export function research(app:App): Screen {
   let scheduler: Worker|undefined, busy = false, runToken = 0
   let workerURL: string|undefined
   let retryTimer = 0
-  const machine = () => spec(current(p))
+  const reg = () => registryOf(p)
+  const machineEval = () => evaluateKit(current(p), reg())
+  const machine = () => machineEval().spec
   root.innerHTML = `<section class="screen laboratory">
     ${heading('PHYSICAL AI　/　07','研究室','home',`<button class="handbook" data-action="notes">${icon('book')}研究ノート</button>`+tool('lab-guide','研究の進め方','help'))}
     <div class="lab-inner"><div class="specimen-slot"></div><nav class="lab-tabs" aria-label="研究の手順"></nav>
@@ -58,9 +60,15 @@ export function research(app:App): Screen {
     demo=0; set=undefined; data=undefined; completed=undefined; curve=[]
   }
   function gather(from?:RecordSet) {
+    const check = validateBuild(current(p), reg())
+    if (!check.valid) {
+      app.notice('装備エラーを解消してください: ' + check.errors[0].message)
+      return false
+    }
     set = from ?? source()
     data = collect(machine(),set)
     demo=0; completed=undefined; curve=[]
+    return true
   }
   function pickModel(model:ModelRecord) {
     selected = model
@@ -96,16 +104,16 @@ export function research(app:App): Screen {
     if (tab==='train') panels.innerHTML=trainPanel(options,config,data!,curve,busy,!!completed,extra)
     if (tab==='test') {
       if (!review) pickModel(selected)
-      const r=review!, m=spec(selected.job.kit)
-      const base=trial(m,r.baseline,r.check,r.seed,r.run)
-      const candidate=trial(m,selected.result.network,r.check,r.seed,r.run)
+      const r=review!, ev=evaluateKit(selected.job.kit, reg()), m=ev.spec, b=ev.behavior
+      const base=trial(m,r.baseline,r.check,r.seed,r.run,true,b)
+      const candidate=trial(m,selected.result.network,r.check,r.seed,r.run,true,b)
       scope = pathScope(base,candidate)
       panels.innerHTML=resultView(p,selected,r,base,candidate,scope.html)
       const compare=panels.querySelector<HTMLSelectElement>('.compare-source select')
       if (compare) compare.onchange=()=>{
         r.baseId=Number(compare.value)
         r.baseline=r.baseId===selected.previous ? selected.job.baseline : p.models.find(v=>v.id===r.baseId)?.result.network??null
-        r.a=examine(m,r.baseline,r.seed)
+        r.a=examine(m,r.baseline,r.seed,b)
         r.run=r.a.by[r.check].worst
         render()
       }
@@ -140,7 +148,18 @@ export function research(app:App): Screen {
   }
   function trainModel() {
     if (!data || !set || busy) return
-    const job:StudyJob={ kit:{...current(p)},config:{...config},set,baseline:active(p)?.result.network??null,examSeed:53291 }
+    const check = validateBuild(current(p), reg())
+    if (!check.valid) {
+      app.notice('装備エラーを解消してください: ' + check.errors[0].message)
+      return
+    }
+    const customModules = (p.customModules.parts.length || p.customModules.synergies.length)
+      ? structuredClone(p.customModules)
+      : undefined
+    const job:StudyJob={
+      kit:cloneKit(current(p)),config:{...config},set,baseline:active(p)?.result.network??null,examSeed:53291,
+      ...(customModules ? { customModules } : {}),
+    }
     const token=++runToken
     busy=true; curve=[]; extra=[]; completed=undefined; app.audio.play('train'); render()
     function failure() {
@@ -189,7 +208,7 @@ export function research(app:App): Screen {
     const kit=m.job.kit, switchKit=specKey(kit)!==specKey(current(p))
     if (switchKit) {
       p.body=kit.body
-      p.lineup[kit.body]={ ...kit, paint:p.lineup[kit.body].paint }
+      p.lineup[kit.body]={ ...cloneKit(kit), paint:p.lineup[kit.body].paint }
       reset(); options=defaultData(); latest()
     }
     p.deployed[kit.body]=m.id
@@ -201,7 +220,7 @@ export function research(app:App): Screen {
     function apply() {
       if (action==='mount') { mount(m); return }
       p.body=kit.body
-      p.lineup[p.body]={...kit,paint:p.lineup[p.body].paint}
+      p.lineup[p.body]={...cloneKit(kit),paint:p.lineup[p.body].paint}
       options={ ...m.job.set.options }
       config={...m.job.config}
       samples=EditLog.from(m.job.set)
@@ -211,17 +230,18 @@ export function research(app:App): Screen {
     }
     if (specKey(kit)===specKey(current(p))) { apply(); return }
     app.open('学習時の装備に変更しますか',`<p>${fmtId(m.id)} は${bodies[kit.body].name}専用です。機体と装備を下記に変更し、塗装は維持します。</p>
-      <p>${partsName(kit)}</p><div class="row"><button class="btn" data-action="close">やめる</button>
+      <p>${partsName(kit, reg())}</p><div class="row"><button class="btn" data-action="close">やめる</button>
       <button class="btn hot" id="apply">変更して${action==='mount'?'搭載':'実験'}</button></div>`)
     find(dialog,'#apply').onclick=apply
   }
 
   function report() {
     if (!review) return
+    const ev = evaluateKit(selected.job.kit, reg())
     const csv=['model,seed,condition,run,policy,success,time_s,energy_Wh,exits,closest_m,peak_m_s']
     for (const key of checkIds) for (let i=0;i<REPEATS;i++) {
       for (const [side,net] of [review.baseline,selected.result.network].entries()) {
-        const trace=trial(spec(selected.job.kit),net,key,review.seed,i,false)
+        const trace=trial(ev.spec,net,key,review.seed,i,false,ev.behavior)
         csv.push([fmtId(side?selected.id:review.baseId),review.seed,key,i+1,side?'B':'A',
           Number(trace.success),trace.time,trace.energy,trace.exits,trace.closest,trace.peak].join(','))
       }
@@ -267,7 +287,7 @@ export function research(app:App): Screen {
         return
       }
       if (name==='id-test' || (name==='adjust' && !options.calibrated)) {
-        app.open('駆動のシステム同定',testStand(current(p)),'lab-dialog');return
+        app.open('駆動のシステム同定',testStand(current(p), reg()),'lab-dialog');return
       }
       if (['style','runs','venue','spread','adjust','calibrate','correct','human','shuffle'].includes(name)) {
         if (name==='style') options.style=id as DataOptions['style']
@@ -282,7 +302,8 @@ export function research(app:App): Screen {
         reset();render();return
       }
       if (name==='collect') {
-        gather();render();app.audio.play('ready')
+        if (!gather()) return
+        render();app.audio.play('ready')
         if (panels.clientWidth<820) find(panels,'.lab-viz').scrollIntoView({block:'start'})
         return
       }
@@ -328,12 +349,12 @@ export function research(app:App): Screen {
       if (name==='worst') {review.run=review.b.by[review.check].worst;render()}
       if (name==='deploy') confirmKit(selected,'mount')
       if (name==='aggregate') app.open('全条件の集計',totalView(review))
-      if (name==='duel') app.open('同じ機体で自動対戦',duel(selected,review))
+      if (name==='duel') app.open('同じ機体で自動対戦',duel(selected,review,p.customModules))
       if (name==='limits') limits(app,selected,review)
       if (name==='export-report') report()
       if (name==='history') {
         const {set:s,config:c}=selected.job
-        app.open(fmtId(selected.id)+' の学習記録',`<p>${partsName(selected.job.kit)}</p>
+        app.open(fmtId(selected.id)+' の学習記録',`<p>${partsName(selected.job.kit, reg())}</p>
         <p>実演 ${s.options.runs}走 ・ 隠れ層 ${c.width} ・ 学習率 ${c.rate} ・ ${c.epochs}周</p>
         ${lossPlot(selected.result.curve)}
         ${c.search&&selected.result.refinement?.length ? `<h3>追加練習　${objectives[c.search].title}</h3>${practicePlot(selected.result.refinement)}` : ''}
@@ -341,8 +362,8 @@ export function research(app:App): Screen {
         <p class="note">緑が正、朱色が負の重みです。濃い線ほど絶対値が大きくなります。</p>`,'lab-dialog')
       }
       if (name==='retest') {
-        const seed=nextSeed(review.seed), unit=spec(selected.job.kit)
-        review={...review, seed,a:examine(unit,review.baseline,seed),b:examine(unit,selected.result.network,seed)}
+        const seed=nextSeed(review.seed), ev=evaluateKit(selected.job.kit, reg())
+        review={...review, seed,a:examine(ev.spec,review.baseline,seed,ev.behavior),b:examine(ev.spec,selected.result.network,seed,ev.behavior)}
         review.run=review.a.by[review.check].worst
         render();app.notice('別の配置で再試験しました。台帳の元の成績は維持します')
       }

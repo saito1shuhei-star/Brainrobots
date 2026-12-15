@@ -1,6 +1,6 @@
-import { spec } from '../engine/catalog'
+import { evaluateKit } from '../engine/catalog'
 import { challenge, grips, delays, REPEATS, summarize, type Challenge, type Score } from '../engine/study'
-import type { ModelRecord } from '../profile'
+import { registryOf, type ModelRecord } from '../profile'
 import { pathScope } from './charts'
 import { download, find, type App } from './context'
 import type { Review } from './evaluation'
@@ -8,7 +8,7 @@ import { fmtId, icon } from './icons'
 
 interface Cell { condition:Challenge; a:Score; b:Score }
 export function limits(app:App, m:ModelRecord, review:Review) {
-  const kit=spec(m.job.kit)
+  const { spec: kit, behavior } = evaluateKit(m.job.kit, registryOf(app.p))
   const names=[fmtId(review.baseId),fmtId(m.id)]
   const nets=[review.baseline,m.result.network]
   const count=grips.length*delays.length
@@ -35,7 +35,7 @@ export function limits(app:App, m:ModelRecord, review:Review) {
     const item=values[cell]
     if (!item) return
     const { a,b,condition:c }=item
-    const [first,second]=nets.map(net=>challenge(kit,net,c,review.seed,b.worst,true))
+    const [first,second]=nets.map(net=>challenge(kit,net,c,review.seed,b.worst,true,behavior))
     const trace=pathScope(first,second)
     info.innerHTML=`<p class="note">路面 ${c.grip.toFixed(2)}　観測遅れ 合計 ${(kit.delay+c.delay)*50} ms</p>
     <table class="compare"><thead><tr><th>条件</th><th>獲得</th><th>平均時間</th><th>電力量</th></tr></thead>
@@ -67,7 +67,7 @@ export function limits(app:App, m:ModelRecord, review:Review) {
       const grip=grips[values.length/delays.length]
       for (const delay of delays) {
         const condition={wind:windSpeed,loss:failure,grip,delay}
-        const [a,b]=nets.map(net=>summarize(Array.from({length:REPEATS},(_,i)=>challenge(kit,net,condition,review.seed,i))))
+        const [a,b]=nets.map(net=>summarize(Array.from({length:REPEATS},(_,i)=>challenge(kit,net,condition,review.seed,i,false,behavior))))
         values.push({condition,a,b})
       }
       show()
